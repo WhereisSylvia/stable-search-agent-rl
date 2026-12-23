@@ -69,3 +69,30 @@
 - 修改：`.gitignore` 增加根目录规则 `/guides/`。
 - Python 内联检查通过：目录内所有现有文件均被 `git check-ignore` 命中，SHA-256 与修改前一致；`git ls-files guides` 为空；项目架构文档与 Harness 文档不被忽略。
 - 无业务代码修改，不运行模型或训练；仅提交忽略规则与对应记录。
+
+
+## 2026-12-23：L03 CPU 模拟 Rollout 与轨迹分组工具
+
+- 类型：独立 CPU 工具单元测试，不是训练实验。用户本轮授权 L03 实现、验收及本地 Git 提交，不推送。
+- 起始 HEAD：`bb0c40234ce09c7e49cf9421d74f077475ea623b`，分支 `stable-search`；暂存区为空。上轮 L02 的 `PROGRESS.md`、`EXPERIMENTS.md` 修改及未跟踪 `docs/architecture.md` 已存在，保留而不整体暂存。
+- 解释器：`/home/liu/anaconda3/envs/searchr1/bin/python`，Python 3.10；torch、NumPy 已存在，pytest 不存在，采用标准库 unittest，没有安装依赖。
+- 输入：B=4、G=4、L=128、16 条 CPU 模拟轨迹；确定性奖励、占位 Token 与标签；使用局部 torch.Generator 的种子 0–19 检查打乱，不改全局随机状态。
+- 产出与详细设计：`stable_search/group_utils.py`、计划指定的模拟数据与测试、包初始化文件、`docs/l03_group_utils.md`；未修改原训练代码，未实现 L04。
+
+| 命令/检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| `cat AGENTS.md PROJECT_PLAN.md PROGRESS.md docs/architecture.md` | 0 | 读取约定、计划、进度及审计文档；用户本轮授权覆盖旧阶段限制 |
+| `git status --short --branch`、`git log -3 --oneline`、`git remote -v` | 0 | 保留上轮 L02 差异和个人文件；origin 为个人仓库，upstream 为原作者仓库 |
+| `python -B` 内联依赖定位与保留快照脚本 | 0 | 既有依赖可用；259 个既有文件 SHA-256 保存于 `/tmp/l03-baseline.json`；不是模型加载 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t . -v`（首轮） | 0 | 26 项测试通过，0.244s；无失败 |
+| 同一 unittest 命令（补充默认设备边界后） | 0 | 最终 27 项测试通过，0.235s，含 20 个排列子用例；无失败；meta 默认设备测试不访问 GPU |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl --jq '{private: .private, visibility: .visibility}'`（普通沙箱） | 1 | 本地代理网络被沙箱阻止，不视为认证失败 |
+| 同一 gh API 命令（获准联网后） | 0 | `private=true`、`visibility=private`，未输出凭据 |
+
+测试覆盖：跨源局部 UID 碰撞、组成员及顺序、不同组大小、单成员和空数据、总体/样本方差（NumPy 独立对照）、显式组到行索引展开、全字段同步选择、嵌套对象复制、Tensor 梯度链路、非法索引/字段长度/奖励值及溢出。测试未导入 verl、ray、vllm、transformers 或 search_r1。
+
+提交范围仅为 7 个 L03 新文件及 `PROGRESS.md`、`EXPERIMENTS.md` 的 L03 更新，共 9 个路径。对两个根文档按 HEAD 构建本轮内容的精确暂存补丁，不纳入上轮 L02 的审计记录；保留工作区完整内容，不覆盖个人文件。新提交使用已有账号 noreply 邮箱，不修改 Git 身份配置；实际提交 SHA 以 Git 和最终交付回复为准。
+
+未运行：模型推理、HTTP 检索、CUDA 计算、Ray/FSDP/vLLM、正式训练、SNR 或 Evidence 算法实验；未安装依赖、下载资源或推送。统计函数的 GPU 行为、DataProto 与分布式训练接入不在本阶段验收范围内。L03 工具验收通过，后续 L04 仍需核对论文公式及筛选后的 batch 兼容规则。
+
+文档与保留验收：`python -B /tmp/l03_validate.py` 退出码 0；259 个基线文件除两个允许日志外哈希未变，先前 L02 历史内容保留，9 个拟提交路径的 Python 语法、Markdown 格式/链接与常见凭据模式检查通过（无命中，规则检查不保证无漏检）。`git diff --check` 退出码 0。验收脚本与快照只在 `/tmp`，不纳入交付；新源码与测试通过上述 unittest，不据文档检查推断功能正确。
