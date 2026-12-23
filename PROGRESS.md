@@ -1,0 +1,88 @@
+# 项目进度
+
+## 当前状态（2026-12-23，Asia/Shanghai）
+
+- 当前任务：L01，Git 仓库管理与环境准备；最小 Harness 初始化。
+- 阶段状态：本地检查与私有仓库配置通过；提交、推送与最终同步验证待执行。
+- 已明确纠正：L01 不是张量实验，不实施 L02 及后续算法。
+- 完整项目计划：用户已补入 `PROJECT_PLAN.md`，包含 L01–L08、远端阶段与正式实验路线；本轮保留计划原文，仅补结尾换行。
+
+## 仓库基线与个人文件
+
+- 路径：`/home/liu/learn/Search-R1`。
+- 初始分支：`main`，HEAD：`598e61bd1d36895726d28a8d06b3a15bed19f5d3`。
+- 初始 remote：`origin`，fetch/push 均为 `https://github.com/PeterGriffinJin/Search-R1.git`。
+- 初次检查时已跟踪文件无修改，暂存区为空。
+- 本地缓存 `origin/main` 与 HEAD 领先/落后均为 0；未 fetch，远端最新状态未知。
+- 当前分支：`stable-search`；上游 remote 已更名为 `upstream`；个人 `origin` 为 `https://github.com/WhereisSylvia/stable-search-agent-rl.git`。提交与推送结果将在完成后更新。
+- Git 身份已配置：`user.name=liu`，邮箱已配置；尚未核实其与 GitHub 账号的关联。
+
+以下 8 个文件在本次工作前即为未跟踪个人文件，必须保留：
+
+- `docs/first_training_step_beginner_zh.md`
+- `docs/local_environment_zh.md`
+- `docs/ray_trainer_fit_reading_guide_zh.md`
+- `docs/search_r1_rollout_dataflow_zh.md`
+- `environment/searchr1-pip-freeze.txt`
+- `experiments/README.md`
+- `experiments/step01_tensor_flow.py`
+- `search-r1.md`（空文件）
+
+目录中的既有缓存也不清理。原有 `docs/experiment_log.md` 为上游实验文档，保留不改；本项目新记录使用根目录 `EXPERIMENTS.md`。
+
+## 结构与环境检查结果
+
+- 保留 `search_r1/llm_agent/`（生成与张量操作）、`search_r1/search/`（检索）、`verl/`（训练框架）及原有脚本架构。
+- 系统：WSL2，Ubuntu 22.04.5，Linux x86_64。
+- Python：3.10.22；解释器 `/home/liu/anaconda3/envs/searchr1/bin/python`。
+- 元数据版本：torch 2.4.0、vLLM 0.6.3、Transformers 4.46.3、TensorDict 0.5.0、NumPy 1.26.4、FlashAttention 2.6.3、Ray 2.40.0、verl 0.1。
+- `search_r1` 与 `verl` 模块定位于当前仓库；未安装 pytest，未发现独立自动化测试目录。
+- `python -B -m pip check` 通过：`No broken requirements found.`；pip 缓存不可写提示未影响检查。
+- 检查时可见内存约 7.5 GiB、交换空间 2 GiB、所在磁盘可用约 880 GiB，均为当时快照。
+- `nvidia-smi` 报告 `GPU access blocked by the operating system`，本轮未确认 GPU 可用性。
+- 历史环境文档描述 RTX 3060 Laptop 6GB 及 2026-12-17 的算子验证，仅作为历史记录，不计为本轮测试。
+
+## L01 最终验收过程
+
+- 四份 Harness 文档齐全；`AGENTS.md` 包含用户指定交互规范；完整计划已在本轮开始前由用户补齐。
+- 个人文件在本轮开始前发生整理：三份 `docs/` 学习文档与空的 `search-r1.md` 已移至 `guides/`，不是本轮操作。本轮对其内容建立哈希快照并保留不改。
+- 当前账号由 `gh api user` 核实为 `WhereisSylvia`。普通沙箱的认证失败提示受网络限制影响；获准联网后 API 访问成功，无需再次登录。
+- 已创建 `WhereisSylvia/stable-search-agent-rl`；GitHub API 实测 `private=true`、`visibility=private`，当前账号有管理和推送权限。
+- `origin` 指向个人私有仓库；`upstream` 保留 `https://github.com/PeterGriffinJin/Search-R1.git`。
+- `.gitignore` 已补充凭据目录、环境文件、密钥、模型权重、数据集、检索索引、归档与缓存规则。
+- 检查工作区及历史 313 个 blob：常见凭据模式无命中；历史中无超过 10 MiB 的 blob。此为规则检查，不是所有隐私风险均不存在的保证。
+- 16 个代表性敏感/大型/缓存路径忽略测试通过；6 个源码与文档路径保持可跟踪。
+- 个人文档含本机用户名与绝对路径，已向用户确认是否纳入私有仓库；在答复前不暂存或上传个人文件。
+- 当前未修改业务代码、安装依赖、下载资源或启动训练；GPU 运行能力仍未复核。
+
+## 个人文件版本管理评估
+
+| 文件 | 评估与处理 |
+| --- | --- |
+| `docs/local_environment_zh.md` | 适合环境复现，含本机绝对路径；等待用户上传范围确认 |
+| `environment/searchr1-pip-freeze.txt` | 适合记录历史依赖快照；未发现私有源或凭据，等待确认 |
+| `experiments/README.md`、`experiments/step01_tensor_flow.py` | 适合保留独立 CPU 学习实验，不作为 L01 定义或 L02 新实现，等待确认 |
+| `guides/first_training_step_beginner_zh.md` | 适合学习文档，含历史验证陈述；未作为本次实测，等待确认 |
+| `guides/ray_trainer_fit_reading_guide_zh.md` | 适合源码学习资料，等待确认 |
+| `guides/search_r1_rollout_dataflow_zh.md` | 适合源码学习资料，含本机路径，等待确认 |
+| `guides/search-r1.md` | 空文件，无实质版本内容，保留本地，不纳入本次提交 |
+
+## 跨设备同步约定
+
+- 新设备获得该账号私有仓库访问权限后，运行 `git clone --branch stable-search https://github.com/WhereisSylvia/stable-search-agent-rl.git`。
+- 新克隆仅自动配置个人 `origin`；需要跟踪原作者时再执行 `git remote add upstream https://github.com/PeterGriffinJin/Search-R1.git`。
+- 每次工作前查看 `git status`，工作区安全时 `git pull --ff-only`；修改后按任务测试、更新文档并提交，再 `git push origin stable-search`。
+- Git 只同步代码、文档与经审核的小文件；凭据、模型、数据、索引及机器环境不随仓库同步，资源准备需另行许可。
+
+## L02 交接（尚未开始）
+
+- 依据 `PROJECT_PLAN.md` 的 L02 做只读源码审计，产出 `docs/architecture.md`，明确调用链、UID/轨迹分组、执行顺序、关键形状、Loss Mask 及候选插入位置。
+- 计划列出的 `train_ppo.py` 在当前根目录未找到；实际入口存在 `verl/trainer/main_ppo.py`，L02 应先核对入口对应关系，不能擅自改写任务方向。
+- 现有 `guides/` 是学习资料，不能直接视为 L02 已验收；不提前修改业务代码或实现后续算法。
+- 当前 L01 待完成：明确暂存 Harness 与忽略规则、提交推送、验证远端 SHA 与本地 HEAD 一致。个人文件同步独立等待确认，不随本次上传。
+
+## 提交范围与隐私处理
+
+- 本次先仅提交 `.gitignore` 与四份 Harness 文档；8 个个人文件全部保持本地，等待上传范围确认，不擅自代答。
+- 当前 Git 身份邮箱为个人邮箱。为避免在新增提交中暴露，提交命令使用已核实账号对应的 GitHub noreply 邮箱 `142184802+WhereisSylvia@users.noreply.github.com`；不修改全局或本地已有身份配置。
+- 四文档非空、UTF-8、结尾换行、行尾空白、相对链接及计划 L01–L08 结构检查通过；个人文件哈希不变；本轮 `pip check` 再次通过。
