@@ -3,7 +3,7 @@
 ## 当前状态（2026-12-23，Asia/Shanghai）
 
 - 当前任务：L01，Git 仓库管理与环境准备；最小 Harness 初始化。
-- 阶段状态：本地检查与私有仓库配置通过；提交、推送与最终同步验证待执行。
+- 阶段状态：L01 的 Git、环境记录与 Harness 核心验收通过；个人文件同步仍等待用户确认，不宣称其已上传。
 - 已明确纠正：L01 不是张量实验，不实施 L02 及后续算法。
 - 完整项目计划：用户已补入 `PROJECT_PLAN.md`，包含 L01–L08、远端阶段与正式实验路线；本轮保留计划原文，仅补结尾换行。
 
@@ -14,7 +14,7 @@
 - 初始 remote：`origin`，fetch/push 均为 `https://github.com/PeterGriffinJin/Search-R1.git`。
 - 初次检查时已跟踪文件无修改，暂存区为空。
 - 本地缓存 `origin/main` 与 HEAD 领先/落后均为 0；未 fetch，远端最新状态未知。
-- 当前分支：`stable-search`；上游 remote 已更名为 `upstream`；个人 `origin` 为 `https://github.com/WhereisSylvia/stable-search-agent-rl.git`。提交与推送结果将在完成后更新。
+- 当前分支：`stable-search`；上游 remote 已更名为 `upstream`；个人 `origin` 为 `https://github.com/WhereisSylvia/stable-search-agent-rl.git`。首个 Harness 提交已推送，跟踪 `origin/stable-search`。
 - Git 身份已配置：`user.name=liu`，邮箱已配置；尚未核实其与 GitHub 账号的关联。
 
 以下 8 个文件在本次工作前即为未跟踪个人文件，必须保留：
@@ -79,10 +79,24 @@
 - 依据 `PROJECT_PLAN.md` 的 L02 做只读源码审计，产出 `docs/architecture.md`，明确调用链、UID/轨迹分组、执行顺序、关键形状、Loss Mask 及候选插入位置。
 - 计划列出的 `train_ppo.py` 在当前根目录未找到；实际入口存在 `verl/trainer/main_ppo.py`，L02 应先核对入口对应关系，不能擅自改写任务方向。
 - 现有 `guides/` 是学习资料，不能直接视为 L02 已验收；不提前修改业务代码或实现后续算法。
-- 当前 L01 待完成：明确暂存 Harness 与忽略规则、提交推送、验证远端 SHA 与本地 HEAD 一致。个人文件同步独立等待确认，不随本次上传。
+- L02 尚未开始。Git 与 Harness 同步已验证；个人文件同步独立等待确认，不随本次上传。
 
 ## 提交范围与隐私处理
 
 - 本次先仅提交 `.gitignore` 与四份 Harness 文档；8 个个人文件全部保持本地，等待上传范围确认，不擅自代答。
 - 当前 Git 身份邮箱为个人邮箱。为避免在新增提交中暴露，提交命令使用已核实账号对应的 GitHub noreply 邮箱 `142184802+WhereisSylvia@users.noreply.github.com`；不修改全局或本地已有身份配置。
 - 四文档非空、UTF-8、结尾换行、行尾空白、相对链接及计划 L01–L08 结构检查通过；个人文件哈希不变；本轮 `pip check` 再次通过。
+
+## 最终验收证据
+
+| 验收项 | 结果 |
+| --- | --- |
+| 个人私有仓库 | `https://github.com/WhereisSylvia/stable-search-agent-rl`，推送后 API 再次确认 `private=true` |
+| 远端与分支 | `origin` 为个人私有仓库，`upstream` 为原 Search-R1；本地 `stable-search` 跟踪 `origin/stable-search`，远端默认分支也是 `stable-search` |
+| 首次提交与真实远端 | `abf1422e44acaaf0fbe56aa80830361acf352b3d` 已推送；`git ls-remote --heads origin stable-search` 与当时本地 HEAD、跟踪分支 SHA 完全一致，领先/落后为 `0 0` |
+| Harness 与安全检查 | 四份文档已提交；完整计划保留；忽略规则与格式测试通过，未改业务代码 |
+| 个人文件保留 | 8 个个人文件仍未跟踪、内容哈希不变；不是工作区完全干净，未将“未跟踪”误写成“已同步” |
+| 环境边界 | `pip check` 通过；GPU 运行能力本轮未验证，不据此宣布正式训练就绪 |
+| 验收记录归档 | 本节与实验记录将在后续文档提交中归档；归档提交推送后的 SHA 以 Git 和最终回复为准，避免记录自引用哈希 |
+
+个人文件是否上传仍是待用户确认事项；Git 管理与 Harness 交付已经具备安全跨设备同步条件。没有推进 L02 或后续算法。

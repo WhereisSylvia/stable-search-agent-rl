@@ -49,8 +49,17 @@
 - Python 内联规则检查：16 个敏感/大型/缓存路径被忽略，6 个源码文档路径不被误排除，退出码 0。
 - 工作区常见凭据模式无命中；历史 313 个 blob 常见凭据模式无命中；历史无超过 10 MiB 的 blob。只报告命中数量，不打印疑似秘密内容；规则检查存在漏检边界。
 - 个人文件哈希快照：`/tmp/l01-final-personal-hashes.json`，用于验证本轮不修改既有个人内容。
-- 个人文件提交范围、提交与推送、远端一致性及最终检查：待实际执行后记录。
+- 本轮个人文件范围：因尚未收到确认，8 个个人文件全部保留本地；Harness 提交与同步证据如下。
 
 - 提交前终检：四文档结构/格式/链接、计划 L01–L08、8 个个人文件哈希及业务代码保留检查通过；`git diff --check` 通过；再次 `python -B -m pip check` 退出码 0（缓存不可写提示仍存在）。
 - 初次暂存范围限定为 `.gitignore` 与四份 Harness 文档；未收到个人文件上传范围答复，保持全部个人文件本地不上传。
 - 提交采用账号 noreply 邮箱，保留用户原有 Git 身份设置。
+
+### 提交与远端验证
+
+- `git diff --cached --check`：退出码 0；明确暂存的 5 个文件为 `.gitignore`、`AGENTS.md`、`PROJECT_PLAN.md`、`PROGRESS.md`、`EXPERIMENTS.md`。
+- 首次 commit：`abf1422e44acaaf0fbe56aa80830361acf352b3d`，消息 `chore: initialize L01 project harness and safe Git ignores`，退出码 0。
+- `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin stable-search`：退出码 0；认证交由 GitHub CLI，不把 token 写入 URL 或文件。
+- 真实远端 `ls-remote` 返回上述 commit；本地 HEAD 与 `origin/stable-search` 同 SHA；领先/落后 `0 0`。
+- 推送后 GitHub API 再确认 `private=true`，默认分支 `stable-search`。
+- 当时已跟踪文件干净；8 个个人文件仍未跟踪并保留本地。验收记录更新将另作文档提交，随后重新核对真实远端，最终 SHA 以 Git/交付回复为准。
