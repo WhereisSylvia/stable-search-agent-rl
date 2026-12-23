@@ -63,3 +63,9 @@
 - 真实远端 `ls-remote` 返回上述 commit；本地 HEAD 与 `origin/stable-search` 同 SHA；领先/落后 `0 0`。
 - 推送后 GitHub API 再确认 `private=true`，默认分支 `stable-search`。
 - 当时已跟踪文件干净；8 个个人文件仍未跟踪并保留本地。验收记录更新将另作文档提交，随后重新核对真实远端，最终 SHA 以 Git/交付回复为准。
+
+### L01 补充：忽略个人学习文档
+
+- 修改：`.gitignore` 增加根目录规则 `/guides/`。
+- Python 内联检查通过：目录内所有现有文件均被 `git check-ignore` 命中，SHA-256 与修改前一致；`git ls-files guides` 为空；项目架构文档与 Harness 文档不被忽略。
+- 无业务代码修改，不运行模型或训练；仅提交忽略规则与对应记录。

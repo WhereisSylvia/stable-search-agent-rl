@@ -177,3 +177,6 @@ service-account*.json
 *.ipynb
 *.sqlite
 *.sqlite3
+
+# Personal learning documents (local only)
+/guides/
