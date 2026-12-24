@@ -234,3 +234,19 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 | `python -B /tmp/l052-uep5aliw/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l052-uep5aliw/commit.patch` | 0 | 核对 6 个路径的语法、文档链接、内容一致性、提交范围和常见凭据模式。268 个既有文件内容及两份本地演示段落保留 |
 
 四组模拟 Batch 实测 Zero-Variance Ratio 为 `3/4`，All-Wrong Ratio 为 `2/4`，Recoverable Ratio 为 `1/4`，Conditional Recoverable Ratio 为 `1/2`。两个条件分母组均完整且标注有效一致，其中一组证据奖励恒定。组大小异常和无效证据用例保留诊断方差，辅助 Advantage 为零。测试只验证 CPU 逻辑与行级对齐，未加载模型、运行真实检索或启动训练。E1/E2 的训练效果仍待验证。
+
+## L05.3 Search Action Mask 验收
+
+基线为 `6f99a27`。当前环境使用已有 PyTorch、tokenizers、Transformers 和 veRL DataProto。端到端用例以 CPU 内存 tokenizer、模拟 Worker 和模拟检索响应执行原生成循环，未加载模型或启动训练。
+
+| 实际命令或检查 | 退出状态 | 实测结果 |
+| --- | --- | --- |
+| 首次 `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_search_action_mask -v` | 1 | 两个生成循环用例发现原生 `int32` 搜索计数不能直接写入 `int64` 轮次 Tensor。改为写入整数标量后复测通过 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_group_utils tests.stable_search.test_rollout_filter tests.stable_search.test_evidence_reward tests.stable_search.test_credit_assignment` | 0 | 既有 73 项回归通过，0.562 秒 |
+| 最终 `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_search_action_mask -v` | 0 | 5 项通过，12.192 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t .` | 0 | 全量 78 项通过，12.559 秒 |
+| 按模块显式运行 L03、L04、L05.1、L05.2 和 L05.3 的 `unittest` | 0 | 78 项通过，12.881 秒。覆盖范围为当期项目测试 |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl` 与 `git ls-remote --exit-code --heads origin stable-search` | 0 | 个人 origin 私有且有推送权限，起始远端 SHA 等于本地基线 |
+| `python -B /tmp/l053-avkyom4e/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l053-avkyom4e/commit.patch` | 0 | 核对 7 个路径的语法、文档链接、内容一致性、提交范围和常见凭据模式。两份既有本地演示段落保留 |
+
+四条模拟轨迹验证了活跃行回填、GPU 整除补行与移除、跨轮 padding、Unicode、重复出现在 Think 中的同文 Query、特殊 Token、Answer 和 Observation 的排除。第一条轨迹的两轮证据增量按 Token 正确映射为 `1/3` 和 `2/3`。包含真实派发空 Query 的轨迹把后续 Query 标记为轮次 1。最终补生成中的完整搜索未派发。单独的裁切用例中两次检索均已派发，第二次结束标签残缺时只保留第一轮 Query 的标记。启用和关闭跟踪时，原有生成 Tensor、元数据和派发顺序一致。

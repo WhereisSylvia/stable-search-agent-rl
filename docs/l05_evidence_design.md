@@ -1,6 +1,6 @@
 # L05 Evidence-aware Advantage 设计
 
-L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。E1 和 E2 的训练接入属于后续设计。任务分解与实验优先级见 [项目计划](../PROJECT_PLAN.md)。
+L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。E1 和 E2 的训练接入属于后续设计。任务分解与实验优先级见 [项目计划](../PROJECT_PLAN.md)。
 
 ## 候选算法与适用范围
 
@@ -137,6 +137,41 @@ compute_evidence_advantage(
 输入分数中的 NaN、Inf、越界值及非二值 EM 会报错。该接口依赖调用方传入同一批、同一顺序的证据奖励与标注。组大小检查无法识别同源 UID 碰撞、重复轨迹或等长字段错位。文档召回差异衡量检索结果，模型对证据的使用及训练效果仍待验证。
 
 手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../tests/stable_search/test_credit_assignment.py) 和 [实验记录](../EXPERIMENTS.md#l052-evidence-advantage-验收)。
+
+## L05.3 Search Action Mask 与轮次映射
+
+### 实际生成与拼接
+
+1. 单轮 Worker 产出带 padding 的原始 `responses`。生成管理器移除为 GPU 整除复制的行，将活跃输出解码并跳过特殊 Token。现有后处理优先截到首个 `</search>`，无该标签才截到首个 `</answer>`，随后重新分词，并将活跃轨迹回填到原始批次行。
+2. `postprocess_predictions` 对后处理文本选择首个完整的 search 或 answer 动作。启用跟踪时，`execute_predictions` 返回实际派发的 search 的原始匹配对象。这里复用同一次解析的字符跨度，以及响应重新分词时返回的 `offset_mapping`，因此可直接定位实际进入拼接的 Token。
+3. 主循环的搜索按轨迹分别从 0 编号。最终补生成使用 `do_search=False`，旧逻辑仍可能给出 `is_search=1`。该补生成的 Token 一律无搜索轮次。计数使用的是当轮真实派发前的搜索次数。
+4. `_update_right_side` 将历史 Response、当前生成和 observation 拼接。真实 Token、`info_mask` 影子及搜索轮次 ID 共用真实 Token 的稳定 padding 排序，再取前缀以限制宽度。当前搜索的结束标签有任意部分被裁掉时，整次 Query 都不赋权。用于下一次生成的 rolling context 有单独的左截断路径。
+5. `_compose_final_output` 把两个字段放进 `DataProto.batch`，对齐 `responses` 的 `[N,R]` 坐标。后续重排时须和轨迹、证据奖励同步处理，例如使用 `DataProto.reorder`，或对独立 Tensor 和非 Tensor 字段使用 L03 的 `select_trajectories`。旧 `meta_info.valid_search_stats` 是统计字段，依旧包含补生成的旧动作标志。
+
+Token 拼接和 action 派发入口见 [生成管理器](../search_r1/llm_agent/generation.py)，单轮输出和批次重排见 [架构审计](architecture.md)。
+
+### 接口及边界
+
+```python
+from stable_search.action_mask import map_step_rewards_to_query_tokens
+
+output = manager.run_llm_loop(gen_batch, initial_input_ids, track_search_actions=True)
+steps = output.batch["search_step_ids"]
+query_mask = output.batch["query_token_mask"]
+token_rewards = map_step_rewards_to_query_tokens(steps, evidence_rewards)
+```
+
+| 字段 | 形状与类型 | 定义 |
+| --- | --- | --- |
+| `query_token_mask` | `[N,R]` bool | 完整保留且真实派发的搜索 Query Token 为真，是 Response 段 `info_mask` 的子集 |
+| `search_step_ids` | `[N,R]` int64 | 真值位置为该轨迹的零基搜索轮次，其余位置为 `-1` |
+| `token_rewards` | `[N,R]`，沿用 L05.1 奖励 dtype | 真值位置查 `step_rewards[i, search_step_ids[i,j]]`，其他位置填零 |
+
+`align_executed_searches` 接收本轮已回填的 `[N,R_turn]` Token、同次分词的 `[N,R_turn,2]` 字符区间及真实派发动作。一个 Token 的字符区间须完全位于标签内部，并与发送给检索器的去首尾空白 Query 相交。标签、跨标签边界的 Token、特殊 ID、padding、Think、Information、Answer 以及未派发动作均排除。仅有空白的 Query 不标记。异常嵌入其他角色或结构标签的 Query 即使被旧解析器派发，也没有可标记 Token。
+
+已经派发的搜索保留其真实轮次，即使 Query 为空、搜索结果为空、存在嵌套标签或最终 Response 被截断。两次真实检索中若首次没有可标记 Token，后一次仍映射到轮次 1。用于 L05.1 的文档序列须保留首次检索这一项，检索结果为空时传空集合。只有 Answer 或无实际检索时，所有 ID 为 `-1`、掩码全假。奖励映射检查行数、轮次边界和 `search_valid`，并保留合法的零奖励搜索，供 L05.4 按有效动作计算归约。
+
+跟踪依赖支持字符 offset 的 fast tokenizer，默认生成调用保留原输出字段和分词方式。未带来源信息的最终 Response 无法可靠恢复此映射。L05.3 只做掩码和查表，L05.4 的辅助损失、训练接入及 L07 的真实文档 ID 映射仍待后续阶段。CPU 测试使用内存 tokenizer 和模拟 Worker、检索响应，真实 tokenizer 及实际模型的覆盖率仍待实测。见 [独立模块](../stable_search/action_mask.py) 与 [测试](../tests/stable_search/test_search_action_mask.py)。
 
 ## 评价指标
 

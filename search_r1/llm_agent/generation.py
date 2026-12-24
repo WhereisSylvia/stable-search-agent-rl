@@ -42,16 +42,19 @@ class LLMGenerationManager:
             max_start_length=config.max_start_length
         ))
 
-    def _batch_tokenize(self, responses: List[str]) -> torch.Tensor:
+    def _batch_tokenize(self, responses: List[str], *, with_offsets: bool = False):
         """Tokenize a batch of responses."""
-        return self.tokenizer(
+        options = {'return_offsets_mapping': True} if with_offsets else {}
+        encoded = self.tokenizer(
             responses, 
             add_special_tokens=False, 
             return_tensors='pt', 
-            padding="longest"
-        )['input_ids']
+            padding="longest",
+            **options,
+        )
+        return (encoded['input_ids'], encoded['offset_mapping']) if with_offsets else encoded['input_ids']
 
-    def _postprocess_responses(self, responses: torch.Tensor) -> torch.Tensor:
+    def _postprocess_responses(self, responses: torch.Tensor, *, with_offsets: bool = False):
         """Process responses to stop at search operation or answer operation."""
         responses_str = self.tokenizer.batch_decode(
             responses, 
@@ -71,8 +74,10 @@ class LLMGenerationManager:
             actions, _ = self.env.postprocess_predictions(responses_str)
             responses_str=[f"<answer>{envs[idx].ACTION_LOOKUP[action]}</answer>" for idx, action in enumerate(actions)]
             print("RESPONSES:", responses_str)
-        responses = self._batch_tokenize(responses_str)
-        return responses, responses_str
+        if with_offsets:
+            responses, offsets = self._batch_tokenize(responses_str, with_offsets=True)
+            return responses, responses_str, offsets
+        return self._batch_tokenize(responses_str), responses_str
 
     def _process_next_obs(self, next_obs: List[str]) -> torch.Tensor:
         """Process next observations from environment."""
@@ -123,7 +128,7 @@ class LLMGenerationManager:
                 response: torch.Tensor, 
                 info: torch.Tensor = None,
                 pad_to_left: bool = True
-            ) -> torch.Tensor:
+            ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Concatenate tensors and handle padding. Additionally, create a mask (info_mask) to cover the information block if it exists."""
         pad_id = self.tokenizer.pad_token_id
         tensors = [prompt, response]
@@ -140,31 +145,33 @@ class LLMGenerationManager:
         padded_tensor = concatenated.gather(1, sorted_indices)
         padded_tensor_with_info = concatenated_with_info.gather(1, sorted_indices)
 
-        return padded_tensor, padded_tensor_with_info
+        return padded_tensor, padded_tensor_with_info, sorted_indices
 
     def _update_right_side(self, right_side: Dict, 
                           cur_responses: torch.Tensor,
-                          next_obs_ids: torch.Tensor = None) -> Dict:
+                          next_obs_ids: torch.Tensor = None,
+                          *,
+                          query_steps=None) -> Dict:
         """Update right side state."""
-        if next_obs_ids != None:
-            responses, responses_with_info_mask = self._info_masked_concatenate_with_padding(
-                    right_side['responses'],
-                    right_side['responses_with_info_mask'],
-                    cur_responses,
-                    next_obs_ids, 
-                    pad_to_left=False
-                )
-        else:
-            responses, responses_with_info_mask = self._info_masked_concatenate_with_padding(
-                    right_side['responses'],
-                    right_side['responses_with_info_mask'],
-                    cur_responses,
-                    pad_to_left=False
-                )
+        responses, responses_with_info_mask, sorted_indices = self._info_masked_concatenate_with_padding(
+            right_side['responses'],
+            right_side['responses_with_info_mask'],
+            cur_responses,
+            next_obs_ids,
+            pad_to_left=False,
+        )
         effective_len = self.tensor_fn.create_attention_mask(responses).sum(dim=1).max()
         max_len = min(self.config.max_prompt_length, effective_len)
-        
-        return {'responses': responses[:, :max_len], 'responses_with_info_mask': responses_with_info_mask[:, :max_len]}
+
+        updated = {'responses': responses[:, :max_len], 'responses_with_info_mask': responses_with_info_mask[:, :max_len]}
+        if 'search_step_ids' in right_side:
+            from stable_search.action_mask import append_search_step_ids
+
+            updated['search_step_ids'] = append_search_step_ids(
+                right_side['search_step_ids'], query_steps,
+                response_width=cur_responses.shape[1], sorted_columns=sorted_indices, keep_width=max_len,
+            )
+        return updated
 
     def _generate_with_gpu_padding(self, active_batch: DataProto) -> DataProto:
         """
@@ -217,11 +224,19 @@ class LLMGenerationManager:
         padded_output.batch = trimmed_batch
         return padded_output
 
-    def run_llm_loop(self, gen_batch, initial_input_ids: torch.Tensor) -> Tuple[Dict, Dict]:
+    def run_llm_loop(self, gen_batch, initial_input_ids: torch.Tensor, *, track_search_actions: bool = False):
         """Run main LLM generation loop."""
-        
+
         original_left_side = {'input_ids': initial_input_ids[:, -self.config.max_start_length:]}
         original_right_side = {'responses': initial_input_ids[:, []], 'responses_with_info_mask': initial_input_ids[:, []]}
+        if track_search_actions:
+            if not getattr(self.tokenizer, 'is_fast', False):
+                raise ValueError('Search action tracking requires a fast tokenizer with offset mappings')
+            from stable_search.action_mask import align_executed_searches
+
+            original_right_side['search_step_ids'] = torch.full_like(
+                original_right_side['responses'], -1, dtype=torch.long,
+            )
         
         active_mask = torch.ones(gen_batch.batch['input_ids'].shape[0], dtype=torch.bool)
         turns_stats = torch.ones(gen_batch.batch['input_ids'].shape[0], dtype=torch.int)
@@ -246,13 +261,30 @@ class LLMGenerationManager:
             gen_output = self._generate_with_gpu_padding(rollings_active)
 
             meta_info = gen_output.meta_info            
-            responses_ids, responses_str = self._postprocess_responses(gen_output.batch['responses'])
+            if track_search_actions:
+                responses_ids, responses_str, offsets = self._postprocess_responses(
+                    gen_output.batch['responses'], with_offsets=True,
+                )
+            else:
+                responses_ids, responses_str = self._postprocess_responses(gen_output.batch['responses'])
             responses_ids, responses_str = self.tensor_fn._example_level_pad(responses_ids, responses_str, active_mask)
 
             # Execute in environment and process observations
-            next_obs, dones, valid_action, is_search = self.execute_predictions(
-                responses_str, self.tokenizer.pad_token, active_mask
-            )
+            query_steps = None
+            if track_search_actions:
+                next_obs, dones, valid_action, is_search, matches = self.execute_predictions(
+                    responses_str, self.tokenizer.pad_token, active_mask, return_matches=True,
+                )
+                full_offsets = offsets.new_zeros((*responses_ids.shape, 2))
+                full_offsets[active_mask] = offsets
+                query_steps = align_executed_searches(
+                    responses_ids, full_offsets, matches, is_search, valid_search_stats,
+                    pad_token_id=self.tokenizer.pad_token_id, special_token_ids=self.tokenizer.all_special_ids,
+                )
+            else:
+                next_obs, dones, valid_action, is_search = self.execute_predictions(
+                    responses_str, self.tokenizer.pad_token, active_mask
+                )
             
             curr_active_mask = torch.tensor([not done for done in dones], dtype=torch.bool)
             active_mask = active_mask * curr_active_mask
@@ -272,7 +304,8 @@ class LLMGenerationManager:
             original_right_side = self._update_right_side(
                 original_right_side,
                 responses_ids,
-                next_obs_ids
+                next_obs_ids,
+                query_steps=query_steps,
             )
             
         # final LLM rollout
@@ -323,6 +356,8 @@ class LLMGenerationManager:
                             meta_info: Dict) -> Tuple[Dict, Dict]:
         """Compose final generation output."""
         final_output = right_side.copy()
+        if 'search_step_ids' in right_side:
+            final_output['query_token_mask'] = right_side['search_step_ids'] >= 0
         final_output['prompts'] = left_side['input_ids']
         
         # Combine input IDs
@@ -350,7 +385,8 @@ class LLMGenerationManager:
         
         return final_output
 
-    def execute_predictions(self, predictions: List[str], pad_token: str, active_mask=None, do_search=True) -> List[str]:
+    def execute_predictions(self, predictions: List[str], pad_token: str, active_mask=None, do_search=True,
+                            *, return_matches: bool = False):
         """
         Execute predictions across multiple environments.
         NOTE: the function is the actual `step` function in the environment
@@ -364,7 +400,10 @@ class LLMGenerationManager:
         Returns:
             List of observation strings
         """
-        cur_actions, contents = self.postprocess_predictions(predictions)
+        if return_matches:
+            cur_actions, contents, matches = self.postprocess_predictions(predictions, return_matches=True)
+        else:
+            cur_actions, contents = self.postprocess_predictions(predictions)
         next_obs, dones, valid_action, is_search = [], [], [], []
         
         search_queries = [content for action, content in zip(cur_actions, contents) if action == 'search']
@@ -402,9 +441,14 @@ If I want to give the final answer, I should put the answer between <answer> and
             
         assert len(search_results) == 0
             
+        if return_matches:
+            executed_matches = [
+                match if do_search and searched else None for match, searched in zip(matches, is_search)
+            ]
+            return next_obs, dones, valid_action, is_search, executed_matches
         return next_obs, dones, valid_action, is_search
 
-    def postprocess_predictions(self, predictions: List[Any]) -> Tuple[List[int], List[bool]]:
+    def postprocess_predictions(self, predictions: List[Any], *, return_matches: bool = False):
         """
         Process (text-based) predictions from llm into actions and validity flags.
         
@@ -416,6 +460,7 @@ If I want to give the final answer, I should put the answer between <answer> and
         """
         actions = []
         contents = []
+        matches = []
                 
         for prediction in predictions:
             if isinstance(prediction, str): # for llm output
@@ -432,7 +477,11 @@ If I want to give the final answer, I should put the answer between <answer> and
             
             actions.append(action)
             contents.append(content)
-            
+            if return_matches:
+                matches.append(match)
+
+        if return_matches:
+            return actions, contents, matches
         return actions, contents
 
     def batch_search(self, queries: List[str] = None) -> str:

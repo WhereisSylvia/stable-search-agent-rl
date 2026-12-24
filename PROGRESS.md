@@ -2,9 +2,9 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- L05.2 已通过本地验收。实现可恢复问题组识别、轨迹级 Evidence Advantage、两种掩码、组方差及四项比例。
-- CPU 单测共 73 项通过，含 L05.2 的 10 项及 L03～L05.1 的 63 项回归。见 [运行记录](EXPERIMENTS.md#l052-evidence-advantage-验收)。
-- 本轮授权范围为 L05.2、文档更新及 Commit/Push。后续按 [项目计划](PROJECT_PLAN.md) 推进 L05.3 的 Search Action Mask 与搜索轮次映射。
+- L05.3 已通过本地验收。新增最终 Response 上的 Query Token Mask、搜索轮次 ID 及逐轮奖励查表。生成跟踪默认关闭。
+- L05.3 新增 5 项 CPU 测试，原 L03～L05.2 共 73 项回归通过。见 [运行记录](EXPERIMENTS.md#l053-search-action-mask-验收)。
+- 下一步按 [项目计划](PROJECT_PLAN.md) 进入 L05.4 的辅助策略损失和梯度验证。
 
 ## 仓库基线与个人文件
 
@@ -180,3 +180,9 @@
 - [信用分配模块](stable_search/credit_assignment.py) 复用 L03 复合 UID 分组、样本方差和 L05.1 奖励。按全零 EM、标准文档集合有效一致、预期完整组大小和证据样本方差筛选辅助项，轨迹输出维持输入行序。
 - 方差阈值默认 `1e-8`，标准化 epsilon 默认 `1e-6`。保留 E2 所需的逐轮增量奖励。统计分母和边界见 [L05 设计文档](docs/l05_evidence_design.md#l052-可恢复组与轨迹级-evidence-advantage)。
 - [CPU 单测](tests/stable_search/test_credit_assignment.py) 覆盖 `B=4, G=4` 四类问题组、异常输入、标注缺失与不一致、跨源 UID、轨迹打乱、组大小边界和手算标准化。
+
+## L05.3 Search Action Mask 验收
+
+- [独立模块](stable_search/action_mask.py) 使用实际派发的动作跨度和同次重新分词 offset。在生成入口通过 `track_search_actions=True` 启用；掩码和轮次 ID 沿实际的 Response padding、排序和截断路径对齐。
+- 空 Query、最终补生成中的未派发搜索、标签被裁切的动作及其他角色均无 Query credit。证据奖励查表沿真实搜索次序保留轮次。见 [技术文档](docs/l05_evidence_design.md#l053-search-action-mask-与轮次映射)。
+- [CPU 测试](tests/stable_search/test_search_action_mask.py) 通过模拟 Worker 和检索响应运行原生成循环，并对照默认生成、Query Token、截断边界、轨迹重排与奖励查表。
