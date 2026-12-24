@@ -1,10 +1,10 @@
 # 项目进度
 
-## 当前状态（2026-12-23，Asia/Shanghai）
+## 当前状态（2026-12-24，Asia/Shanghai）
 
-- 当前任务：L03 模拟 Rollout 与轨迹分组工具；实现与 CPU 单元测试验收通过。
-- 阶段状态：独立工具、模拟数据、单元测试及技术文档已完成；先前 L02 文档差异与其他个人文件保持原状。
-- 范围：用户本轮授权 L03 与本地 Git 提交；未实施 L04 或修改原训练代码。AGENTS.md 中“仅 L01”为此前阶段限制，本轮以用户明确指令为准。
+- 当前任务：L02/L03 版本归档与个人私有仓库同步；L03 已验收，L02 文档归档准备推送。
+- 阶段状态：L03 提交 `b406754` 已复核，27 项 CPU 测试本轮复跑通过；L02 架构文档与验收记录应纳入版本管理，其他个人文件保留本地。
+- 范围：用户本轮授权必要文档提交、推送及远端核验；不推进 L04，不修改原训练代码。AGENTS.md 中“仅 L01”为此前阶段限制，以用户后续明确指令为准。
 - 完整项目计划：`PROJECT_PLAN.md` 包含 L01–L08、远端阶段与正式实验路线，本轮未修改。
 
 ## 仓库基线与个人文件
@@ -74,7 +74,7 @@
 - 每次工作前查看 `git status`，工作区安全时 `git pull --ff-only`；修改后按任务测试、更新文档并提交，再 `git push origin stable-search`。
 - Git 只同步代码、文档与经审核的小文件；凭据、模型、数据、索引及机器环境不随仓库同步，资源准备需另行许可。
 
-## L02 交接（历史记录：L03 前的交接）
+## L02 交接（历史记录：L02 审计前）
 
 - 依据 `PROJECT_PLAN.md` 的 L02 做只读源码审计，产出 `docs/architecture.md`，明确调用链、UID/轨迹分组、执行顺序、关键形状、Loss Mask 及候选插入位置。
 - 计划列出的 `train_ppo.py` 在当前根目录未找到；实际入口存在 `verl/trainer/main_ppo.py`，L02 应先核对入口对应关系，不能擅自改写任务方向。
@@ -108,6 +108,18 @@
 - `git check-ignore` 验证目录下全部现有文件被忽略；内容哈希未变；`docs/architecture.md` 和 Harness 文档未被误排除。
 - 其他个人文件仍保持本地未跟踪状态，本次不扩大处理范围；未推进 L02。
 
+## L02 源码审计验收（2026-12-23）
+
+- 基线：`bb0c40234ce09c7e49cf9421d74f077475ea623b`，`stable-search`。开始时已跟踪文件及暂存区无修改；未跟踪的 `docs/local_environment_zh.md`、`environment/`、`experiments/` 与忽略的 `guides/` 均保留。
+- 产出：[源码架构审计](docs/architecture.md)。覆盖调用链、UID/分组、Reward、Old Log Prob、Advantage、Loss Mask、Tensor 形状，以及 SNR Filtering / Evidence Advantage 的候选修改位置和组合约束。
+- 入口核实：计划中的 `train_ppo.py` 不存在；根脚本实际调用 `verl/trainer/main_ppo.py`。
+- 核心发现：搜索路径 n=1 时 G=n_agent，UID 来自数据 index；balance 打乱组的连续排列。检索文本保留 attention，但 info_mask 排除其直接 Actor 损失；该 Mask 不是 Search Action Mask。
+- 风险：多数据源局部 index 可能误合组；证据文档 ID/逐轮命中未传入训练 batch；meta_info 的逐轨迹列表不随 reorder 自动同步。未在本轮修训练代码。
+- 候选插入边界：Reward/证据统计之后、Advantage 之前做组合选择；先识别可恢复组再筛选。辅助损失位于 Actor update_policy，搜索 Mask 必须与最终 Token 对齐。
+- 待确认：SNR 原文公式、支持文档身份映射与可见证据口径、搜索标签 Mask 边界、辅助损失及组合预算、过滤后的 batch 兼容策略。这些不作为已实现功能。
+- 验收：源码定位、文档格式/相对链接、关键主题覆盖、Git 差异范围与原文件哈希检查通过，命令与退出状态见 `EXPERIMENTS.md`。未安装依赖、调用检索服务、下载资源或启动训练；未提交或推送。
+- 下一步：按计划进入 L03（模拟 Rollout 与分组工具）；L04 再核对论文公式，L05 再实现证据信号。本轮未启动后续任务。
+
 
 ## L03 模拟 Rollout 与分组工具验收（2026-12-23）
 
@@ -119,3 +131,12 @@
 - 仅统计与显式选择工具；未实现过滤策略、Advantage 或 Loss，未加载模型、安装依赖、启动训练或修改 `search_r1/`、`verl/`。
 - Git：本轮仅提交 L03 新文件及本轮进度/检查记录；先前 L02 的未提交文档差异保留在工作区，未将个人文件纳入提交；不推送。
 - 下一步：L04 需核对 SNR 论文原文和公式，再确定过滤与 batch 兼容规则；本轮未开始 L04。
+
+
+## L02/L03 版本归档与同步检查（2026-12-24）
+
+- 复核 L03 提交 `b406754ad174966ef0b588c6ee775ebb12f03e2a`：9 个路径仅含独立分组工具、CPU 测试、技术文档及进度记录；未修改原训练代码。
+- 本轮纳入版本管理：`docs/architecture.md` 与此前未提交的 L02 进度/验收记录；统一当前同步状态，不覆盖既有个人文件。
+- 继续仅保留本地：`docs/local_environment_zh.md`、`environment/searchr1-pip-freeze.txt`、`experiments/README.md`、`experiments/step01_tensor_flow.py`；`guides/` 仍被忽略，不将此次项目归档授权扩大为个人文件上传授权。
+- 实测：27 项 CPU unittest 通过；GitHub API 确认个人 origin 为 private、默认分支 stable-search 且有 push 权限。fetch 后本地领先 1、落后 0，仅 L03 待推送；未写 upstream。
+- 推送前核对文档格式、链接、敏感信息模式、提交范围及个人文件哈希；本轮执行事实见 `EXPERIMENTS.md`。实际推送与远端核验结果将在后续记录中补齐。

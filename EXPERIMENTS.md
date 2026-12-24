@@ -70,6 +70,30 @@
 - Python 内联检查通过：目录内所有现有文件均被 `git check-ignore` 命中，SHA-256 与修改前一致；`git ls-files guides` 为空；项目架构文档与 Harness 文档不被忽略。
 - 无业务代码修改，不运行模型或训练；仅提交忽略规则与对应记录。
 
+## 2026-12-23：L02 静态源码审计与文档验收
+
+- 类型：源码只读审计与文档检查，不是模型实验；用户本轮明确授权 L02，覆盖此前“仅 L01”的阶段限制。
+- 基线：`bb0c40234ce09c7e49cf9421d74f077475ea623b`，分支 `stable-search`。未 fetch，远端最新状态未知；本地状态显示跟踪 `origin/stable-search`。
+- 起始 `git status --short --branch`：已跟踪文件无修改、暂存区为空；未跟踪 `docs/local_environment_zh.md`、`environment/`、`experiments/`，忽略的个人学习资料保持本地。
+- `git remote -v`：origin 为个人仓库 `WhereisSylvia/stable-search-agent-rl`，upstream 为原作者 `PeterGriffinJin/Search-R1`；本轮未提交或推送，未重新联网验证私有性。
+- 产出：`docs/architecture.md`；更新 `PROGRESS.md` 及本记录。没有修改 AGENTS.md、PROJECT_PLAN.md、训练入口、`search_r1/` 或 `verl/`。
+
+| 实际命令/检查 | 退出状态 | 实际结果与限制 |
+| --- | --- | --- |
+| `cat AGENTS.md PROJECT_PLAN.md PROGRESS.md`；`cat EXPERIMENTS.md` | 0 | 读取约定、完整计划、既有进度与历史记录；原进度“L02 尚未开始”已标为历史 |
+| `git status --short --branch`、`git remote -v`、`git log -1 --format='%H %s'`、`git diff --cached --stat` | 0 | 基线与初始状态如上；暂存区为空 |
+| `rg --files`、`rg -n`、`sed -n`、`cat` 对审计源文件的定向读取 | 0 | 追踪入口、生成、检索、训练、算法、协议、Actor/FSDP/vLLM、dataset、QA EM 与 TensorHelper；根目录无 train_ppo.py，实际入口为 main_ppo.py |
+| `python -B` 内联 SHA-256 快照脚本 | 0 | 保存 258 个已跟踪及既有个人文件哈希到 `/tmp/l02-baseline.json`；仅用于本轮保留检查 |
+| `python -B /tmp/l02_validate_docs.py` | 0 | 三份文档 UTF-8、结尾换行、无行尾空白、代码围栏配对、全部 Markdown 相对链接目标存在；架构主题齐全；7 个源码文件关键函数通过 AST 定位；258 个基线文件除允许文档外哈希不变；暂存区为空，HEAD/分支不变；当前进度一致 |
+| `git diff --check` | 0 | 已跟踪修改无空白错误；新增 architecture.md 由上述 Python 检查覆盖，不能仅靠 git diff 检查未跟踪文件 |
+| `git diff -- PROGRESS.md EXPERIMENTS.md`；`git diff --no-index -- /dev/null docs/architecture.md` | 0 / 1 | 人工审阅更新及新增文档内容、范围；no-index 的 1 表示存在新增差异，不是验收失败 |
+
+验收脚本只使用 Python 标准库，不导入训练模块；检查源码函数存在性不等于执行其实现。脚本与哈希快照位于 `/tmp`，不纳入项目交付。完成记录后再次运行同一文档检查与 `git diff --check`，均通过。
+
+核心静态发现：搜索模式 UID 来自 index，组大小由 n_agent 控制（n=1）；balance 打乱顺序；info_mask 排除 observation 的直接策略、熵和 KL 损失，但保留其上下文作用。多数据源局部索引可能碰撞，证据元数据在文本化后未保留。完整分析、形状表、候选修改位置、组合约束与待确认问题见 `docs/architecture.md`。
+
+L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evidence Reward/Advantage/Search Mask/辅助 Loss 均未实现或测试，不宣称算法、GPU 或训练可运行。未运行已有个人 Tensor 实验、模型推理、HTTP 检索服务、Ray/FSDP/vLLM 任务或正式训练；未安装依赖、下载模型/数据/索引。L03 及后续任务未启动。
+
 
 ## 2026-12-23：L03 CPU 模拟 Rollout 与轨迹分组工具
 
@@ -96,3 +120,23 @@
 未运行：模型推理、HTTP 检索、CUDA 计算、Ray/FSDP/vLLM、正式训练、SNR 或 Evidence 算法实验；未安装依赖、下载资源或推送。统计函数的 GPU 行为、DataProto 与分布式训练接入不在本阶段验收范围内。L03 工具验收通过，后续 L04 仍需核对论文公式及筛选后的 batch 兼容规则。
 
 文档与保留验收：`python -B /tmp/l03_validate.py` 退出码 0；259 个基线文件除两个允许日志外哈希未变，先前 L02 历史内容保留，9 个拟提交路径的 Python 语法、Markdown 格式/链接与常见凭据模式检查通过（无命中，规则检查不保证无漏检）。`git diff --check` 退出码 0。验收脚本与快照只在 `/tmp`，不纳入交付；新源码与测试通过上述 unittest，不据文档检查推断功能正确。
+
+
+## 2026-12-24：L02/L03 归档与推送前检查
+
+- 用户授权：检查 L03 与 L02 遗留差异，完成必要提交并推送个人私有仓库；未授权上传此前范围待确认的个人环境与学习文件。
+- 起始 HEAD：`b406754ad174966ef0b588c6ee775ebb12f03e2a`；分支 stable-search；暂存区为空。已跟踪修改仅 PROGRESS.md/EXPERIMENTS.md 的 L02 遗留内容，architecture.md 尚未跟踪。
+- 已复核 L03 9 个提交路径，保留该提交，不改写历史。L02 architecture.md 为正式计划产出，应与此前验收记录一起归档；个人文件继续保持原状态。
+
+| 实际命令/检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| `git status --short --branch`、`git log -3 --oneline`、`git remote -v`、`git diff -- PROGRESS.md EXPERIMENTS.md`、`git show --stat --oneline HEAD` | 0 | L03 只有 1 个本地提交待同步；已审阅 L02 差异；origin 为个人仓库，upstream 为原作者 |
+| `python -B` 内联 SHA-256 快照脚本 | 0 | 266 个既有文件哈希保存到 `/tmp/l02-l03-sync-baseline.json`，用于本轮保留检查 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t . -v` | 0 | 本轮实测 27 项通过，0.248s；未加载模型或启动训练 |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl --jq '{full_name: .full_name, private: .private, visibility: .visibility, default_branch: .default_branch, push: .permissions.push}'` | 0 | 获准联网后确认 full_name 为个人目标、private=true、visibility=private、default_branch=stable-search、push=true |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch origin` | 0 | 仅刷新个人远端引用，不更改工作区；无冲突 |
+| `git rev-list --left-right --count HEAD...origin/stable-search`、`git log --oneline origin/stable-search..HEAD` | 0 | `1 0`，唯一待推送提交为 b406754；远端当前 SHA 为 bb0c40234ce09c7e49cf9421d74f077475ea623b |
+
+本轮只归档 architecture.md 与两个根日志，不修改原训练代码或 L03 实现，不安装依赖、下载资源或启动训练。使用已核实账号 noreply 邮箱提交，不更改现有 Git 身份配置；认证交由 gh，不输出 token。推送与验证事实在完成后另行追加，不把准备状态写成已同步。
+
+归档前验收：`python -B /tmp/check_l02_l03_sync.py` 与 `git diff --check` 均退出 0；266 个基线文件除两个授权日志外哈希不变，architecture.md 保持 L02 原文。文档格式/相对链接、L02/L03 拟推送范围、常见凭据模式与文件大小检查通过；个人文件仍未跟踪，guides 仍未纳入版本管理。模式检查存在漏检边界，未据此宣称绝对无敏感内容。
