@@ -2,7 +2,7 @@
 
 审计日期：2026-12-23（Asia/Shanghai）。源码基线：`bb0c40234ce09c7e49cf9421d74f077475ea623b`，分支 `stable-search`。
 
-本文记录 L02 当时的训练调用链和候选插入点。此后 L04 与 L05.1–L05.3 已交付并通过离线验收。当前研究路线及接入条件见 [研究说明](PROJECT.md) 与 [项目计划](../PROJECT_PLAN.md)。
+本文记录 L02 当时的训练调用链和候选插入点。此后 L04 与 L05.1–L05.3 已交付并通过离线验收。当前研究路线及接入条件见 [研究说明](../PROJECT.md) 与 [项目计划](../PROJECT_PLAN.md)。
 
 本次依据 [PROJECT_PLAN.md](../PROJECT_PLAN.md) 的 L02，用户已明确授权开始源码审计，覆盖 AGENTS.md 中此前“仅 L01”的阶段限制。只新增审计文档、更新进度与检查记录；没有修改训练代码、实现 L03–L05、安装依赖、下载资源或运行训练。下文将源码事实、静态推断和待确认方案分开；验收通过仅代表文档审计完成。
 
@@ -10,20 +10,20 @@
 
 | 文件 | 核对位置与职责 |
 | --- | --- |
-| [train_grpo.sh](../train_grpo.sh) | 根目录启动脚本，实际执行 `python3 -m verl.trainer.main_ppo` |
-| [main_ppo.py](../verl/trainer/main_ppo.py) | `main:105`、`main_task:114`：Hydra、Ray、Tokenizer、Worker、RewardManager、Trainer；`RewardManager.__call__:41` |
-| [ppo_trainer.yaml](../verl/trainer/config/ppo_trainer.yaml) | 默认配置；脚本通过 Hydra 覆盖 |
-| [ray_trainer.py](../verl/trainer/ppo/ray_trainer.py) | `init_workers:550`、`fit:654`、`compute_advantage:123`、`_balance_batch:637`、`_create_loss_mask:854` |
-| [generation.py](../search_r1/llm_agent/generation.py) | `run_llm_loop:220`、检索交互、Token 拼接、`_compose_final_output:321` |
-| [retrieval_server.py](../search_r1/search/retrieval_server.py) | `DenseRetriever`、`load_docs:34`、`retrieve_endpoint:327` |
-| [core_algos.py](../verl/trainer/ppo/core_algos.py) | `compute_grpo_outcome_advantage:111`、`compute_policy_loss:163` |
-| [protocol.py](../verl/protocol.py) | `DataProto` 的 Tensor/非 Tensor 数据对齐、repeat、reorder、chunk |
-| [dp_actor.py](../verl/workers/actor/dp_actor.py) | `_forward_micro_batch:58`、`compute_log_prob:153`、`update_policy:203` |
-| [fsdp_workers.py](../verl/workers/fsdp_workers.py) | Worker RPC、分片、旧/参考策略 log probability、Actor 更新 |
-| [vllm_rollout.py](../verl/workers/rollout/vllm_rollout/vllm_rollout.py) | 单轮采样、`n` 扩展、response padding |
-| [rl_dataset.py](../verl/utils/dataset/rl_dataset.py) | `RLHFDataset.__getitem__:120`，索引来源 |
-| [qa_em.py](../verl/utils/reward_score/qa_em.py) | 答案提取、归一化 EM |
-| [tensor_helper.py](../search_r1/llm_agent/tensor_helper.py) | padding 重排、attention/position mask、活跃轨迹回填 |
+| [train_grpo.sh](../../train_grpo.sh) | 根目录启动脚本，实际执行 `python3 -m verl.trainer.main_ppo` |
+| [main_ppo.py](../../verl/trainer/main_ppo.py) | `main:105`、`main_task:114`：Hydra、Ray、Tokenizer、Worker、RewardManager、Trainer；`RewardManager.__call__:41` |
+| [ppo_trainer.yaml](../../verl/trainer/config/ppo_trainer.yaml) | 默认配置；脚本通过 Hydra 覆盖 |
+| [ray_trainer.py](../../verl/trainer/ppo/ray_trainer.py) | `init_workers:550`、`fit:654`、`compute_advantage:123`、`_balance_batch:637`、`_create_loss_mask:854` |
+| [generation.py](../../search_r1/llm_agent/generation.py) | `run_llm_loop:220`、检索交互、Token 拼接、`_compose_final_output:321` |
+| [retrieval_server.py](../../search_r1/search/retrieval_server.py) | `DenseRetriever`、`load_docs:34`、`retrieve_endpoint:327` |
+| [core_algos.py](../../verl/trainer/ppo/core_algos.py) | `compute_grpo_outcome_advantage:111`、`compute_policy_loss:163` |
+| [protocol.py](../../verl/protocol.py) | `DataProto` 的 Tensor/非 Tensor 数据对齐、repeat、reorder、chunk |
+| [dp_actor.py](../../verl/workers/actor/dp_actor.py) | `_forward_micro_batch:58`、`compute_log_prob:153`、`update_policy:203` |
+| [fsdp_workers.py](../../verl/workers/fsdp_workers.py) | Worker RPC、分片、旧/参考策略 log probability、Actor 更新 |
+| [vllm_rollout.py](../../verl/workers/rollout/vllm_rollout/vllm_rollout.py) | 单轮采样、`n` 扩展、response padding |
+| [rl_dataset.py](../../verl/utils/dataset/rl_dataset.py) | `RLHFDataset.__getitem__:120`，索引来源 |
+| [qa_em.py](../../verl/utils/reward_score/qa_em.py) | 答案提取、归一化 EM |
+| [tensor_helper.py](../../search_r1/llm_agent/tensor_helper.py) | padding 重排、attention/position mask、活跃轨迹回填 |
 
 计划中的 `train_ppo.py` 在当前工作树不存在；实际对应入口是 `verl/trainer/main_ppo.py`，不新增同名替代文件。另有 `main_ppo_format.py` 与版本脚本，本次不把其格式奖励混入根脚本基线。
 
@@ -72,7 +72,7 @@ flowchart TD
 
 `RLHFDataset` 从 extra_info.index 读取问题索引；缺失时默认为 0。训练先 interleave 重复 n_agent 次，所以 n=1 且 index 在 batch 内唯一时，N=B×G，G=n_agent。例如两个问题扩展为 `[q0,q0,q0,q1,q1,q1]`，同组 UID 相同。
 
-搜索分支没有新建 UUID；uid 在生成后复制 index。跨数据源局部 index 重复、缺省为 0 或重复问题行可能导致不同问题误合组。[qa_search_train_merge.py](../scripts/data_process/qa_search_train_merge.py) 对各数据源分别 `map(with_indices=True)` 再 concatenate，没有全局重编号，存在实际可达的碰撞路径；不能把“等 UID”无条件视作“等问题”。是否当前 parquet 包含碰撞未实测。
+搜索分支没有新建 UUID；uid 在生成后复制 index。跨数据源局部 index 重复、缺省为 0 或重复问题行可能导致不同问题误合组。[qa_search_train_merge.py](../../scripts/data_process/qa_search_train_merge.py) 对各数据源分别 `map(with_indices=True)` 再 concatenate，没有全局重编号，存在实际可达的碰撞路径；不能把“等 UID”无条件视作“等问题”。是否当前 parquet 包含碰撞未实测。
 
 ### 非搜索模式与 n 的差异
 
@@ -92,6 +92,12 @@ DataProto.batch 是 TensorDict（第一维 N），non_tensor_batch 是 dtype=obj
 - `select(batch_keys=...)` 选择字段，不能替代行筛选；`union` 要求维度和重名字段一致。
 
 未来选择整组后必须统一筛选所有 Tensor 与非 Tensor 字段，保留原 UID；重新 balance 并重建 global_token_num。generation 当前把 turns_stats、valid_search_stats、active_mask 等逐轨迹列表放进 meta_info，balance 已不会自动更新这些列表的对应关系；后续若使用，必须显式迁移或同步，不能据此直接计算逐轨迹证据指标。
+
+### L03 独立分组工具
+
+[分组模块](../../stable_search/group_utils.py) 用 `(data_source, uid)` 区分同号问题。组序号取决于当前输入行序，重排后使用复合键重新对齐。固定组大小由调用方检查；组选择先展开整组的轨迹索引，再同步选择 Tensor 和非 Tensor 字段。奖励统计接受轨迹标量或按 Token 求和的奖励，`correction=0` 为总体方差，`correction=1` 为样本方差。调用方负责上游 padding 口径以及 DataProto 的额外元数据和批大小约束。[CPU 验收](../../tests/stable_search/test_group_utils.py)
+
+旧任务报告可用 `git show 78d963a:docs/l03_group_utils.md` 查阅。
 
 ## 4. Reward 与 Advantage
 
@@ -146,7 +152,7 @@ Advantage 目前按 attention_mask 广播，所以 observation 处可能有非�
 
 Actor 使用 ratio=exp(log_prob−old_log_prob)，计算 PPO clipped surrogate 的负损失，再减 entropy_coeff×masked_entropy，加 kl_loss_coef×masked_KL（use_kl_loss=true）。三项共用当前 response_mask，因此检索位置均无直接项。最终除 gradient_accumulation、backward、梯度裁剪、optimizer.step。
 
-FSDP Worker 将 ppo_mini/micro_batch_size 除以数据并行规模，再乘 rollout.n；不会自动乘 n_agent。过滤后的样本数须适配 Worker 切分和本地梯度累积，不能只满足“有完整组”。当前 dp_actor.update_policy 中未见按 ppo_epochs 重复的循环；配置默认 1，不能仅修改该参数就宣称执行多轮更新。`masked_mean` 无空 mask 分母保护（见 [torch_functional.py](../verl/utils/torch_functional.py)），辅助损失不能直接对空搜索 Mask 求均值。
+FSDP Worker 将 ppo_mini/micro_batch_size 除以数据并行规模，再乘 rollout.n；不会自动乘 n_agent。过滤后的样本数须适配 Worker 切分和本地梯度累积，不能只满足“有完整组”。当前 dp_actor.update_policy 中未见按 ppo_epochs 重复的循环；配置默认 1，不能仅修改该参数就宣称执行多轮更新。`masked_mean` 无空 mask 分母保护（见 [torch_functional.py](../../verl/utils/torch_functional.py)），辅助损失不能直接对空搜索 Mask 求均值。
 
 ## 7. SNR Filtering 候选插入点（待 L04 实现）
 

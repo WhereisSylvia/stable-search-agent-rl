@@ -26,9 +26,9 @@ k = min { k : sum_(j<=k) v_σj >= rho * sum_i v_i }
 
 ## 产出与最小用法
 
-- [rollout_filter.py](../stable_search/rollout_filter.py)
-- [test_rollout_filter.py](../tests/stable_search/test_rollout_filter.py)
-- 复用 [group_utils.py](../stable_search/group_utils.py)，未修改 L03。
+- [rollout_filter.py](../../stable_search/rollout_filter.py)
+- [test_rollout_filter.py](../../tests/stable_search/test_rollout_filter.py)
+- 复用 [group_utils.py](../../stable_search/group_utils.py)，未修改 L03。
 
 ```python
 from stable_search.rollout_filter import filter_rollouts

@@ -1,6 +1,6 @@
 # L05 Evidence-aware Advantage 设计
 
-L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。下文前两节存档旧 E1/E2 候选、权重初值及原实验排序。当前路线先进行 D01/D02 真实诊断，再由用户确认评价器、公式和对照组。旧默认训练路线已标记 Deprecated。[研究说明](PROJECT.md)、[项目计划](../PROJECT_PLAN.md)
+L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。下文前两节存档旧 E1/E2 候选、权重初值及原实验排序。当前路线先进行 D01/D02 真实诊断，再由用户确认评价器、公式和对照组。旧默认训练路线已标记 Deprecated。[研究说明](../PROJECT.md)、[项目计划](../PROJECT_PLAN.md)
 
 ## 候选算法与适用范围（历史方案）
 
@@ -62,7 +62,7 @@ compute_evidence_rewards(gold_docs, retrieved_docs, *, max_search_rounds: int) -
 - `gold_docs[i]` 是轨迹行 `i` 的规范化文档 ID 集合。缺失标注传 `None`，空集合也视为标注无效。轨迹所属问题的标准文档在各轨迹行中复用。
 - `retrieved_docs[i][t]` 是行 `i` 第 `t` 次实际搜索返回的文档集合，按时间排列。实际搜索返回空结果时传空集合。无搜索轨迹传空序列。
 - `max_search_rounds` 为输出宽度 `T`。两个外层输入和每条轨迹的搜索历史接受有序序列或一维 NumPy 数组。文档集合可用集合或列表等集合类型表示，ID 支持非空白字符串及非布尔整数，按原标识精确匹配。
-- 输入输出沿用 L03 的扁平轨迹维 `N`，固定组大小时 `N=B×G`。指标返回行与输入行一一对应。需要重排时，用 `select_trajectories` 同步重排行级 UID、来源、轨迹索引与文档字段。按组统计时用 `group_by_uid` 恢复行索引。见 [L03 数据约定](l03_group_utils.md)。
+- 输入输出沿用 L03 的扁平轨迹维 `N`，固定组大小时 `N=B×G`。指标返回行与输入行一一对应。需要重排时，用 `select_trajectories` 同步重排行级 UID、来源、轨迹索引与文档字段。按组统计时用 `group_by_uid` 恢复行索引。见 [分组接口约定](architecture.md#l03-独立分组工具)。
 
 | 输出字段 | CPU Tensor 形状和 dtype | 含义 |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ compute_evidence_rewards(gold_docs, retrieved_docs, *, max_search_rounds: int) -
 | `evidence_valid` | `[N]` bool | 标记存在非空标准文档集合的行 |
 | `search_valid` | `[N,T]` bool | 标记实际搜索动作，含空检索结果，与标注有效性独立 |
 
-缺失和空标注的数值字段填零，由 `evidence_valid=False` 明确标识。标注有效但无搜索、空检索或无关检索可以得到真实零分。`T=0` 时允许全批无搜索，保留 `[N,0]` 轮次字段和零最终奖励。空批次返回对应空形状。行数不一致、超出轮次上限、传入缺失的单轮结果或非法 ID 时抛出异常。实现位于 [奖励模块](../stable_search/evidence_reward.py)。
+缺失和空标注的数值字段填零，由 `evidence_valid=False` 明确标识。标注有效但无搜索、空检索或无关检索可以得到真实零分。`T=0` 时允许全批无搜索，保留 `[N,0]` 轮次字段和零最终奖励。空批次返回对应空形状。行数不一致、超出轮次上限、传入缺失的单轮结果或非法 ID 时抛出异常。实现位于 [奖励模块](../../stable_search/evidence_reward.py)。
 
 ### 手算演示
 
@@ -86,7 +86,7 @@ print(rewards.cumulative_recall.tolist(), rewards.step_rewards.tolist())
 print(rewards.final_rewards.tolist())
 ```
 
-三轮累计 Recall 为 `[0.5, 0.5, 1.0]`，第二轮重复 `a`。逐轮奖励为 `[0.5, 0.0, 0.5]`，最终奖励为 `1.0`。三轮实际执行且标注有效。测试复用 L03 的 CPU `B=4, G=4` 数据，设置 `T=3`。用例与实测记录见 [单元测试](../tests/stable_search/test_evidence_reward.py) 和 [实验日志](../EXPERIMENTS.md)。
+三轮累计 Recall 为 `[0.5, 0.5, 1.0]`，第二轮重复 `a`。逐轮奖励为 `[0.5, 0.0, 0.5]`，最终奖励为 `1.0`。三轮实际执行且标注有效。测试复用 L03 的 CPU `B=4, G=4` 数据，设置 `T=3`。用例与实测记录见 [单元测试](../../tests/stable_search/test_evidence_reward.py) 和 [实验日志](../EXPERIMENTS.md)。
 
 ### 算法局限
 
@@ -128,7 +128,7 @@ compute_evidence_advantage(
 | `evidence_rewards` | 原 `EvidenceRewards` | 保留原始逐轮增量 `[N,T]` 和搜索轮次掩码供 E2 使用 |
 | `metrics` | Python 字典 | 四项组比例及其计数 |
 
-新增 Tensor 在 CPU 上计算，统计与 Advantage 不建立梯度。E2 沿用 L05.1 的逐轮原始增量。同编号搜索轮次在不同轨迹中可能对应不同 Query，逐轮增量不做跨轨迹标准化。见 [实现](../stable_search/credit_assignment.py)。
+新增 Tensor 在 CPU 上计算，统计与 Advantage 不建立梯度。E2 沿用 L05.1 的逐轮原始增量。同编号搜索轮次在不同轨迹中可能对应不同 Query，逐轮增量不做跨轨迹标准化。见 [实现](../../stable_search/credit_assignment.py)。
 
 ### 边界处理和局限
 
@@ -136,7 +136,7 @@ compute_evidence_advantage(
 
 输入分数中的 NaN、Inf、越界值及非二值 EM 会报错。该接口依赖调用方传入同一批、同一顺序的证据奖励与标注。组大小检查无法识别同源 UID 碰撞、重复轨迹或等长字段错位。文档召回差异衡量检索结果，模型对证据的使用及训练效果仍待验证。
 
-手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../tests/stable_search/test_credit_assignment.py) 和 [实验记录](../EXPERIMENTS.md#l052-evidence-advantage-验收)。
+手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../../tests/stable_search/test_credit_assignment.py) 和 [工程验收索引](../EXPERIMENTS.md#工程验收状态)。
 
 ## L05.3 Search Action Mask 与轮次映射
 
@@ -148,7 +148,7 @@ compute_evidence_advantage(
 4. `_update_right_side` 将历史 Response、当前生成和 observation 拼接。真实 Token、`info_mask` 影子及搜索轮次 ID 共用真实 Token 的稳定 padding 排序，再取前缀以限制宽度。当前搜索的结束标签有任意部分被裁掉时，整次 Query 都不赋权。用于下一次生成的 rolling context 有单独的左截断路径。
 5. `_compose_final_output` 把两个字段放进 `DataProto.batch`，对齐 `responses` 的 `[N,R]` 坐标。后续重排时须和轨迹、证据奖励同步处理，例如使用 `DataProto.reorder`，或对独立 Tensor 和非 Tensor 字段使用 L03 的 `select_trajectories`。旧 `meta_info.valid_search_stats` 是统计字段，依旧包含补生成的旧动作标志。
 
-Token 拼接和 action 派发入口见 [生成管理器](../search_r1/llm_agent/generation.py)，单轮输出和批次重排见 [架构审计](architecture.md)。
+Token 拼接和 action 派发入口见 [生成管理器](../../search_r1/llm_agent/generation.py)，单轮输出和批次重排见 [架构审计](architecture.md)。
 
 ### 接口及边界
 
@@ -171,24 +171,8 @@ token_rewards = map_step_rewards_to_query_tokens(steps, evidence_rewards)
 
 已经派发的搜索保留其真实轮次，即使 Query 为空、搜索结果为空、存在嵌套标签或最终 Response 被截断。两次真实检索中若首次没有可标记 Token，后一次仍映射到轮次 1。用于 L05.1 的文档序列须保留首次检索这一项，检索结果为空时传空集合。只有 Answer 或无实际检索时，所有 ID 为 `-1`、掩码全假。奖励映射检查行数、轮次边界和 `search_valid`，并保留合法的零奖励搜索，供 L05.4 按有效动作计算归约。
 
-跟踪依赖支持字符 offset 的 fast tokenizer，默认生成调用保留原输出字段和分词方式。未带来源信息的最终 Response 无法可靠恢复此映射。L05.3 只做掩码和查表，L05.4 的辅助损失、训练接入及 L07 的真实文档 ID 映射仍待后续阶段。CPU 测试使用内存 tokenizer 和模拟 Worker、检索响应，真实 tokenizer 及实际模型的覆盖率仍待实测。见 [独立模块](../stable_search/action_mask.py) 与 [测试](../tests/stable_search/test_search_action_mask.py)。
+跟踪依赖支持字符 offset 的 fast tokenizer，默认生成调用保留原输出字段和分词方式。未带来源信息的最终 Response 无法可靠恢复此映射。L05.3 只做掩码和查表，L05.4 的辅助损失、训练接入及 L07 的真实文档 ID 映射仍待后续阶段。CPU 测试使用内存 tokenizer 和模拟 Worker、检索响应，真实 tokenizer 及实际模型的覆盖率仍待实测。见 [独立模块](../../stable_search/action_mask.py) 与 [测试](../../tests/stable_search/test_search_action_mask.py)。
 
 ## 评价指标
 
-前四项问题组指标已在 L05.2 提供。其余指标在 L06 实施。问题组指标基于筛选前的原始组，公开分母或样本数。零分母报告未定义。证据质量指标只统计有效标注的轨迹，并保留有效标注内真实零召回。实际搜索分母包含返回空结果的搜索，排除 padding。
-
-| 指标 | 统计定义 |
-| --- | --- |
-| Zero-Variance Ratio | 答案样本方差为零的问题组数 / 全部观察到的问题组数 |
-| All-Wrong Ratio | 答案奖励全部为零的问题组数 / 全部观察到的问题组数 |
-| Recoverable Ratio | 可恢复问题组数 / 全部观察到的问题组数 |
-| Conditional Recoverable Ratio | 可恢复问题组数 / 完整、至少两条轨迹且标注有效一致的全错问题组数，不以证据方差限定分母 |
-| Evidence Mapping Coverage | 能可靠映射到语料 ID 的标准支持文档条目数 / 待映射的标准支持文档条目数，按问题对标准文档去重 |
-| Evidence Recall | 有效标注轨迹的最终召回率均值，含无搜索轨迹 |
-| Full Evidence Hit Rate | 最终找到全部支持文档的轨迹数 / 有效标注轨迹数 |
-| Zero-Gain Search Ratio | 增量奖励为零的实际搜索次数 / 有效标注轨迹的实际搜索次数 |
-| Evidence Gain per Search | 有效标注轨迹的增量奖励总和 / 这些轨迹的实际搜索次数 |
-| 不同搜索轮次的累计 Recall | 对同一批有效标注轨迹逐列求累计 Recall 均值，已结束轨迹沿用最后 Recall，无搜索轨迹贡献零 |
-| EM given Full Evidence | 完整命中证据且答对的轨迹数 / 有效标注且完整命中证据的轨迹数 |
-| 辅助梯度比例 | 相同 Actor 参数上、裁剪前 `‖λ∇L_search‖₂ / ‖∇L_GRPO‖₂`，在同一批和相同累积边界测量 |
-| 实际更新预算 | 记录采样轨迹数、保留问题组及轨迹数、实际主/辅助更新 Token 数、优化器步数和 GPU 耗时 |
+现行指标、分母、缺失条件及实验设计见 [实验台账](../EXPERIMENTS.md#指标定义)。旧设计和指标表可用 `git show 78d963a:docs/l05_evidence_design.md` 查阅。

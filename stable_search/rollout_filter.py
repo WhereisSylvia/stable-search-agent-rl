@@ -1,7 +1,7 @@
 """Independent CPU rollout filtering by sample reward variance.
 
 Implements the paper's variance-mass top-p rule, not the upstream code's
-standard-deviation mass or absolute selection_eps=0.01. See docs/l04_snr_filtering.md.
+standard-deviation mass or absolute selection_eps=0.01. See project_docs/reference/l04_snr_filtering.md.
 No trainer, model, evidence signal, distributed padding or resampling is used.
 """
 

@@ -1,4 +1,4 @@
-"""Audit HotpotQA titles against the IDs in a Search-R1 retrieval corpus."""
+"""Shared evidence I/O and historical D01.1 title-to-ID mapping."""
 
 import gzip
 import hashlib
@@ -8,11 +8,13 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
-def jsonl(path):
+def jsonl(path, *, digest=None):
     """Stream (line number, object) from plain or gzip-compressed JSONL."""
     opener = gzip.open if Path(path).suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as stream:
+    with opener(path, "rt", encoding="utf-8", newline="") as stream:
         for line_number, line in enumerate(stream, 1):
+            if digest is not None:
+                digest.update(line.encode("utf-8"))
             try:
                 record = json.loads(line)
                 if not isinstance(record, dict):
@@ -23,8 +25,10 @@ def jsonl(path):
 
 
 def load_questions(path):
-    if Path(path).suffix == ".json":
-        with open(path, encoding="utf-8") as stream:
+    suffixes = Path(path).suffixes
+    if suffixes[-1:] == [".json"] or suffixes[-2:] == [".json", ".gz"]:
+        opener = gzip.open if suffixes[-1] == ".gz" else open
+        with opener(path, "rt", encoding="utf-8") as stream:
             questions = json.load(stream)
         if not isinstance(questions, list) or any(not isinstance(row, dict) for row in questions):
             raise ValueError("HotpotQA JSON must contain a list of objects")
@@ -87,12 +91,18 @@ def _corpus_title(row):
     if isinstance(title, str) and title.strip():
         return _title_key(title)
     # Search-R1 formats wiki-18 contents as a quoted title, newline, then passage.
-    contents = row.get("contents")
-    if isinstance(contents, str):
-        header, separator, _ = contents.partition("\n")
-        if separator and len(header) >= 2 and header[0] == header[-1] == '"':
-            return _title_key(header[1:-1])
-    return ""
+    return quoted_passage(row.get("contents"))[0]
+
+
+def quoted_passage(contents):
+    """Split the Search-R1 wire format while preserving unheaded body text."""
+    if not isinstance(contents, str):
+        return "", ""
+    header, separator, body = contents.partition("\n")
+    header = header.rstrip("\r")
+    if separator and len(header) >= 2 and header[0] == header[-1] == '"':
+        return _title_key(header[1:-1]), body
+    return "", contents
 
 
 def audit_mapping(questions, corpus):
