@@ -6,7 +6,7 @@
 
 核心研究问题：当同组轨迹最终答案奖励方差为零时，搜索行为是否仍然存在可利用的证据信号？
 
-个人算法方案：基于支持文档召回率构造辅助 Advantage，通过 Search Action Mask 将辅助策略损失直接作用于搜索动作对应的 Token。
+候选算法以支持文档召回率构造轨迹级 Advantage（E1）或逐轮证据权重（E2），通过 Search Action Mask 将辅助策略损失直接作用于搜索动作对应的 Token。
 
 总损失：L_total = L_GRPO + λ × L_search。
 
@@ -75,26 +75,25 @@
 
 ### L05 — Evidence-aware Advantage
 
-实现：
-- 支持文档 Evidence Reward。
-- 全部答错但证据质量存在差异的问题组识别。
-- Evidence Advantage 组内标准化。
-- Search Action Mask。
-- 辅助策略损失。
-- 与 SNR Filtering 的组合机制。
+| 任务 | 交付与验收 |
+| --- | --- |
+| L05.1 | Evidence Reward。计算最终召回率及逐轮增量奖励，输出证据标注与搜索轮次有效性。以 CPU 手算、padding、轨迹打乱及 L03/L04 回归验证。 |
+| L05.2 | 可恢复组识别与轨迹级 Evidence Advantage。验证组门槛、组内标准化与打乱后的行对齐。 |
+| L05.3 | Search Action Mask 与搜索轮次映射。验证实际搜索轮与生成 Token 的对齐、空 Mask、标签及截断边界。 |
+| L05.4 | 辅助策略损失及梯度验证。验证非搜索位置的辅助直接梯度为零、空 Mask 安全以及固定样本下 lambda=0 的基线等价。 |
+| L05.5 | SNR 与证据可恢复组的联合筛选。验证先识别后筛选、整组保留、预算和 lambda=0 时回到 SNR 基线。 |
 
-验证：
-- 非搜索位置的辅助损失直接梯度为零。
-- lambda=0 时退化为对应基线。
-- 空 Mask、缺失标注、标签截断及零方差等边界情况。
+E1 结合 SNR 与组内标准化的轨迹级 Evidence Advantage。E2 结合 SNR 与非负逐轮增量权重，对每次 Query 内的 Token 求平均，再对有效搜索动作求平均。两者的辅助项仅应用于全部答错、最终证据奖励方差非零且证据标注有效的问题组。
 
-产出：evidence_reward.py、credit_assignment.py、action_mask.py 及对应测试。
+初始 lambda=0.1。搜索次数惩罚、重复检索惩罚和折扣累计奖励均列为条件触发的后续改进。候选方案、评价口径与待验证假设见 [L05 算法设计](docs/l05_evidence_design.md)。
 
 ## 4. 第二阶段：真实数据与本地验证
 
 ### L06 — 评价指标
 
-实现 EM、F1、Group Reward Variance、Zero-Variance Ratio、Recoverable Ratio、Evidence Recall、完整证据命中率、平均搜索次数、重复搜索比例及检索文档重合度。
+保留 EM、F1、Group Reward Variance、Zero-Variance Ratio、平均搜索次数、重复搜索比例及检索文档重合度。
+
+补充 Recoverable Ratio、Conditional Recoverable Ratio、Evidence Mapping Coverage、Evidence Recall、Full Evidence Hit Rate、Zero-Gain Search Ratio、Evidence Gain per Search、不同搜索轮次的累计 Recall、EM given Full Evidence、辅助梯度比例和实际更新预算。口径见 [L05 评价指标](docs/l05_evidence_design.md#评价指标)。
 
 ### L07 — 数据准备
 
@@ -138,20 +137,23 @@ P0：
 - A：Vanilla GRPO。
 - 分析：零方差组及证据差异统计。
 - B：SNR Filtering。
-- E：SNR + Evidence Advantage（验证研究动机后执行）。
+- E1：SNR + 轨迹级 Evidence Advantage（验证研究动机后执行）。
+- E2：SNR + 逐轮增量证据权重（在 E1 后执行）。
 - 评估：检索干预及跨数据集验证。
 
 P1：
 - C：Non-zero Filtering。
 - F：Shuffled Evidence Advantage。
+- 等训练预算对照，按实际更新 Token 数和优化器步数匹配。
+- 均匀信用分配对照，固定搜索动作集合和轨迹证据权重总量，对照 E2 的逐轮信用分配。
 
 P2：
 - D：Random Filtering。
 - 不同 Group Size、重复随机种子、跨模型验证。
 
-核心实验路线：A → B → E。
+核心实验路线为 A → B → E1 → E2。各候选的收益均为待验证假设。
 
-记录实际采样轨迹数、保留样本数、更新 Token 数及 GPU 耗时，避免不公平比较。
+记录实际采样轨迹数、保留组和轨迹数、主/辅助更新 Token 数、优化器步数及 GPU 耗时。
 
 ## 7. 第五阶段：项目交付
 

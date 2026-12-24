@@ -203,3 +203,19 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 | `git status --short --branch`、`python -B /tmp/l04_validate.py` | 0 | 已跟踪文件和暂存区干净；266 个基线文件除允许日志外哈希不变；仅既有个人文件未跟踪 |
 
 本节为已完成的功能提交同步实测；核验记录本身另作纯文档归档提交推送，再次核对最终真实远端 SHA，避免写入自引用哈希。没有新增算法或重复启动训练。
+
+## L05.1 Evidence Reward 验收
+
+本次基线为 `6bbb558`。L05.1 使用 CPU 模拟数据 `B=4, G=4, T=3`，以下命令均在现有 `searchr1` 环境执行。
+
+| 实际命令或检查 | 退出状态 | 实测结果 |
+| --- | --- | --- |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_evidence_reward -v` | 0 | 8 项通过，0.086 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_group_utils tests.stable_search.test_rollout_filter` | 0 | 55 项通过，0.464 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t .` | 0 | 63 项通过，0.451 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -` 执行 [文档演示](docs/l05_evidence_design.md#手算演示) 并断言所有输出 | 0 | 累计 Recall 为 `[0.5, 0.5, 1.0]`，增量为 `[0.5, 0.0, 0.5]`，最终为 `1.0`，三轮和标注均有效 |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl`（仅输出可见性、默认分支和推送权限） | 0 | `private=true`、`visibility=private`、`default_branch=stable-search`、`push=true` |
+| `git ls-remote --heads origin stable-search`（使用已有 GitHub CLI 凭据） | 0 | 提交前个人远端分支与本地基线一致 |
+| `python -B /tmp/l051-7l3bcxr7/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l051-7l3bcxr7/commit.patch` | 0 | 拟提交的 6 个路径通过语法、链接、计划一致性、常见凭据模式及补丁校验。验证 266 个既有文件内容及两份本地演示段落保留 |
+
+测试覆盖标注缺失与空标注、真实零分、打乱后的 UID/轨迹对齐、逐轮累计单调、增量求和、值域及 `T=0`。未运行真实数据、检索服务、模型或训练，表中数值均为 CPU 模拟结果。E1/E2 的效果、GPU 预算和 HotpotQA 映射覆盖均待验证。

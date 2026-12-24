@@ -2,10 +2,10 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- 当前任务：L04 SNR Filtering 独立模块已验收并推送；未开始 L05。
-- 阶段状态：复用 L03 完成 none/snr/nonzero/random；55 项 CPU 测试通过，详细公式与工程差异见 `docs/l04_snr_filtering.md`；其他个人文件保留本地。
-- 范围：用户本轮明确授权 L04 独立算法、测试及 Git Commit/Push；不接入训练，不加载模型，不实施 L05。AGENTS.md 中“仅 L01”为此前阶段限制，以用户后续明确指令为准。
-- 完整项目计划：`PROJECT_PLAN.md` 包含 L01–L08、远端阶段与正式实验路线，本轮未修改。
+- L05.1 已通过本地验收。逐轮累计证据召回率、增量奖励、最终奖励和两类有效性标记均已实现。
+- CPU 单测共 63 项通过，含 L05.1 的 8 项和 L03/L04 的 55 项回归。见 [运行记录](EXPERIMENTS.md#l051-evidence-reward-验收)。
+- 用户本轮授权 L05.1、设计文档更新及 Commit/Push。L05.2～L05.5 为后续任务，训练接入与 HotpotQA 证据 ID 映射待验证。
+- [项目计划](PROJECT_PLAN.md) 已拆分 L05，正式路线更新为 A → B → E1 → E2。候选方案与指标见 [独立设计文档](docs/l05_evidence_design.md)。
 
 ## 仓库基线与个人文件
 
@@ -169,3 +169,9 @@
 - 普通快进 push origin stable-search 成功；ls-remote 实查个人远端、HEAD、origin/stable-search 三者一致，领先/落后 `0 0`。
 - 推送后再次确认 private=true、visibility=private、默认分支 stable-search；未写 upstream。已跟踪文件干净，仅既有个人文件未跟踪。
 - 266 个基线文件除授权日志外哈希不变；本节核验记录另作文档提交同步，最终 SHA 以 Git 及交付回复为准。
+
+## L05.1 Evidence Reward 验收
+
+- [奖励模块](stable_search/evidence_reward.py) 接收与 L03 UID、轨迹索引对齐的文档字段，按规范化 ID 精确计分。实际空检索记为有效搜索，尾部 padding 延续 Recall，缺失和空证据标注显式无效。
+- [CPU 单测](tests/stable_search/test_evidence_reward.py) 采用 `B=4, G=4, T=3`，覆盖手算、无搜索与空结果、重复和无关检索、轮数与 padding、无效标注、打乱对齐及奖励恒等式。
+- 下一步按计划进入 L05.2，识别可恢复组并验证轨迹级 Evidence Advantage。真实 HotpotQA 标注到检索文档 ID 的映射在 L07 验证。
