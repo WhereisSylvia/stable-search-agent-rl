@@ -2,9 +2,12 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- L05.3 已通过本地验收。新增最终 Response 上的 Query Token Mask、搜索轮次 ID 及逐轮奖励查表。生成跟踪默认关闭。
-- L05.3 新增 5 项 CPU 测试，原 L03～L05.2 共 73 项回归通过。见 [运行记录](EXPERIMENTS.md#l053-search-action-mask-验收)。
-- 下一步按 [项目计划](PROJECT_PLAN.md) 进入 L05.4 的辅助策略损失和梯度验证。
+- D02.1 已实现独立 E5 评分器与 Mock Encoder CPU 测试，待用户验收与单独同步。真实 E5、Gold 排序一致性与耗时待先导。[交接](HANDOFF.md)
+- R01 本地资源审计验收通过。模型、真实问答、语料及索引在已扫范围内缺失，远端资源待核实。[R01 清单](docs/r01_resources.md)
+
+- 已完成研究路线审计，后续先做真实 HotpotQA Rollout 的 Gold 诊断和同档案 E5 Answer-Aware Relevance 验证。当前路线与调整原因见 [研究说明](docs/PROJECT.md) 和 [研究日志](docs/RESEARCH_LOG.md)。
+- L04、L05.1–L05.3 和 D01.1 保留既有离线验收状态。本次复跑 89 项 CPU 测试通过。真实 HotpotQA、评价器表现及训练效果待验证。[本轮复核](EXPERIMENTS.md#2026-12-24-研究路线审计与回归)
+- 采集器的逐轮文档正文、实际注入内容和标准答案仍待落盘，真实数据、模型和索引待到位。L05.4、L05.5 暂缓。待用户审阅后按 [近期任务](PROJECT_PLAN.md#近期执行顺序) 从采集档案准备开始。
 
 ## 仓库基线与个人文件
 
@@ -192,4 +195,4 @@
 - [诊断文档](docs/diagnostic_experiment.md) 固定 D01.1～D01.3 的口径、命令及阶段验收。[映射审计](stable_search/evidence_mapping.py) 从检索语料提取实际 ID，[离线分析](stable_search/diagnostic_rollout.py) 复用 L03～L05.2，[采集入口](stable_search/capture_rollouts.py) 独立落盘真实轨迹。
 - D01.1 离线验收通过。11 项专项测试和 89 项全量 CPU 回归通过。CLI 在同一份模拟文件上切换 rho 与证据阈值成功。采用严格组完整性校验、显式证据无效标注与空分母输出 `null`。指标和试验记录见 [EXPERIMENTS.md](EXPERIMENTS.md)。
 - 样例语料的合成标注完整题映射 1/2、按题去重标题覆盖 3/4。真实 HotpotQA 标注及开放域索引缺失，真实映射覆盖、相关性及 H1/H2 仍待测。
-- D01.2 可选冒烟待本地资源到位。D01.3 先核验远端真实标注、开放域语料、E5、FAISS、Qwen 快照和 GPU，再执行 64×8 先导及 256～512×8 诊断。
+- 原 D01.2／D01.3 推理入口及离线验收保留。当前档案验收、真实诊断规模及 D02 依赖见 [近期执行顺序](PROJECT_PLAN.md#近期执行顺序)。

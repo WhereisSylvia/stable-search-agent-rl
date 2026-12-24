@@ -1,8 +1,8 @@
 # L05 Evidence-aware Advantage 设计
 
-L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。E1 和 E2 的训练接入属于后续设计。任务分解与实验优先级见 [项目计划](../PROJECT_PLAN.md)。
+L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。下文前两节存档旧 E1/E2 候选、权重初值及原实验排序。当前路线先进行 D01/D02 真实诊断，再由用户确认评价器、公式和对照组。旧默认训练路线已标记 Deprecated。[研究说明](PROJECT.md)、[项目计划](../PROJECT_PLAN.md)
 
-## 候选算法与适用范围
+## 候选算法与适用范围（历史方案）
 
 在原始 rollout 上按 `(data_source, uid)` 建组。两个候选的辅助项都仅应用于满足以下条件的问题组。
 
@@ -27,13 +27,13 @@ L_total  = L_GRPO + λ × L_search
 
 初值 `λ = 0.1`。策略损失细节与 E1 的聚合口径在 L05.4 固定。空动作集合的辅助项为零。L05.4 验证搜索 Mask 外的辅助直接梯度为零，L05.5 验证 `λ=0` 时的 SNR 基线等价，包括实际选组。
 
-## 待验证的研究假设与实验对照
+## 待验证的研究假设与实验对照（历史方案）
 
 - **待验证**。全错组中存在足够多的有效、可恢复样本，最终证据召回差异能提供有用的搜索学习信号。
 - **待验证**。等训练预算下，E1 能改善证据检索或答案正确性，E2 的逐轮信用分配能进一步改善证据利用。
 - **待验证**。检索完整证据与答对存在可量化的关系。使用 EM given Full Evidence 和检索干预分析，避免由召回率单独推断因果效果。
 
-正式路线为 **A → B → E1 → E2**，其中 A 为 Vanilla GRPO，B 为 SNR Filtering。在启动 E1 前分析零方差组、可恢复组及映射覆盖。保留 C（Non-zero Filtering）、D（Random Filtering）、F（Shuffled Evidence Advantage）、检索干预、跨数据集验证、不同 Group Size、重复随机种子与跨模型验证。
+原计划采用 **A → B → E1 → E2**，其中 A 为 Vanilla GRPO，B 为 SNR Filtering，并在启动 E1 前分析零方差组、可恢复组及映射覆盖。原计划还列出 C（Non-zero Filtering）、D（Random Filtering）、F（Shuffled Evidence Advantage）、检索干预、跨数据集验证、不同 Group Size、重复随机种子与跨模型验证。
 
 - **等训练预算对照**。匹配优化器步数及实际主策略更新 Token 数，报告匹配误差，并同时披露采样、实际保留量、辅助 Token 和 GPU 耗时。
 - **均匀信用分配对照**。在 E2 使用的相同组、轨迹、有效动作和 Query Token 上，将每条轨迹在这些动作中的增量权重总和均匀分给该轨迹的有效动作。使用相同的归约和 `λ`，检验信用分配位置的影响。

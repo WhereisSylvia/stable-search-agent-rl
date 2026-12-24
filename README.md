@@ -39,6 +39,10 @@ Paper: [link1](https://arxiv.org/pdf/2503.09516), [link2](https://arxiv.org/abs/
 
 ![single-turn](public/main.png)
 
+## Stable Search-Agent RL
+
+本研究分支的当前方向、任务、决策和运行记录分别见 [研究说明](docs/PROJECT.md)、[项目计划](PROJECT_PLAN.md)、[实验台账](EXPERIMENTS.md) 和 [远端交接](HANDOFF.md)。下文保留 Search-R1 上游使用说明。
+
 ## News
 
 - [2025.10] Search-R1 is featured by Thinking Machines Lab's first product [Tinker](https://github.com/thinking-machines-lab/tinker-cookbook)! Details: [Document](https://github.com/thinking-machines-lab/tinker-cookbook/tree/main/tinker_cookbook/recipes/tool_use/search).
