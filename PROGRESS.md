@@ -186,3 +186,10 @@
 - [独立模块](stable_search/action_mask.py) 使用实际派发的动作跨度和同次重新分词 offset。在生成入口通过 `track_search_actions=True` 启用；掩码和轮次 ID 沿实际的 Response padding、排序和截断路径对齐。
 - 空 Query、最终补生成中的未派发搜索、标签被裁切的动作及其他角色均无 Query credit。证据奖励查表沿真实搜索次序保留轮次。见 [技术文档](docs/l05_evidence_design.md#l053-search-action-mask-与轮次映射)。
 - [CPU 测试](tests/stable_search/test_search_action_mask.py) 通过模拟 Worker 和检索响应运行原生成循环，并对照默认生成、Query Token、截断边界、轨迹重排与奖励查表。
+
+## D01.1 训练前 Rollout 离线诊断
+
+- [诊断文档](docs/diagnostic_experiment.md) 固定 D01.1～D01.3 的口径、命令及阶段验收。[映射审计](stable_search/evidence_mapping.py) 从检索语料提取实际 ID，[离线分析](stable_search/diagnostic_rollout.py) 复用 L03～L05.2，[采集入口](stable_search/capture_rollouts.py) 独立落盘真实轨迹。
+- D01.1 离线验收通过。11 项专项测试和 89 项全量 CPU 回归通过。CLI 在同一份模拟文件上切换 rho 与证据阈值成功。采用严格组完整性校验、显式证据无效标注与空分母输出 `null`。指标和试验记录见 [EXPERIMENTS.md](EXPERIMENTS.md)。
+- 样例语料的合成标注完整题映射 1/2、按题去重标题覆盖 3/4。真实 HotpotQA 标注及开放域索引缺失，真实映射覆盖、相关性及 H1/H2 仍待测。
+- D01.2 可选冒烟待本地资源到位。D01.3 先核验远端真实标注、开放域语料、E5、FAISS、Qwen 快照和 GPU，再执行 64×8 先导及 256～512×8 诊断。

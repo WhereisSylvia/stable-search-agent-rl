@@ -250,3 +250,24 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 | `python -B /tmp/l053-avkyom4e/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l053-avkyom4e/commit.patch` | 0 | 核对 7 个路径的语法、文档链接、内容一致性、提交范围和常见凭据模式。两份既有本地演示段落保留 |
 
 四条模拟轨迹验证了活跃行回填、GPU 整除补行与移除、跨轮 padding、Unicode、重复出现在 Think 中的同文 Query、特殊 Token、Answer 和 Observation 的排除。第一条轨迹的两轮证据增量按 Token 正确映射为 `1/3` 和 `2/3`。包含真实派发空 Query 的轨迹把后续 Query 标记为轮次 1。最终补生成中的完整搜索未派发。单独的裁切用例中两次检索均已派发，第二次结束标签残缺时只保留第一轮 Query 的标记。启用和关闭跟踪时，原有生成 Tensor、元数据和派发顺序一致。
+
+## D01.1 本地审计与 CPU 模拟验收
+
+本节记录 2026-12-24 的 D01.1 检查。CPU 环境为已有 `searchr1`，Python 3.10.22、PyTorch 2.4.0+cu121、Transformers 4.46.3。资源和命令详见 [诊断文档](docs/diagnostic_experiment.md)。
+
+| 实际命令或检查 | 退出状态 | 实测结果 |
+| --- | --- | --- |
+| `find ~/.cache/huggingface -maxdepth 5 …`、`rg --files --hidden --no-ignore` 扫描项目、用户学习/挂载路径及可读 Windows 用户目录 | 缓存枚举 0；文件扫描有目录不可读的诊断 | 未发现 Qwen 0.5B/3B、E5、HotpotQA 原始支持标注、开放域语料或 FAISS 索引。`wc -l -c example/corpus.jsonl` 退出 0，仓库样例 10 行、6399 字节 |
+| `nvidia-smi -L`（沙盒内）及 PyTorch CUDA 查询 | 255、0 | NVML 访问受限，PyTorch CUDA `False`、设备数 0，`find_spec("faiss")` 无结果 |
+| `nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader`（沙盒外只读） | 0 | RTX 3060 Laptop GPU，6144 MiB 总显存、5164 MiB 空闲，驱动 555.97 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_diagnostic_rollout -v` | 0 | 11 项专项测试通过，0.070 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t . -v` | 0 | 89 项全量回归通过，13.520 秒，含并行完成的 L05.3 的 5 项测试 |
+| `python -B -m stable_search.diagnostic_rollout audit --questions example-questions.json --corpus example/corpus.jsonl --corpus-id repo-example`（问题文件在临时目录） | 0 | 2 题 4 标题实例为手工标注；题覆盖 1/2、标题覆盖 3/4，1 个 `missing_title` |
+| `python -B -m stable_search.diagnostic_rollout analyze --rollouts mock-rollouts.jsonl`（文件位于临时目录） | 0 | 默认参数与手算一致。同一文件以 `--rho 0.5 --variance-threshold 0.5` 重跑退出 0，SNR 保留组由 2 变 1，可恢复组由 1 变 0，轨迹文件字节未变 |
+| `python -B -m stable_search.capture_rollouts --help`；导入现有 `qa_em.em_check` 验证大小写、冠词和标点归一化 | 0 | 三个 profile、参数及 EM 接口可解析；采集用模拟生成器和检索接口测试，未进行真实推理 |
+| `python -B /tmp/search-r1-d01-verify.py`、`git diff --check`、`git apply --cached --check /tmp/search-r1-d01-docs.patch` | 0 | Python 语法、文档相对链接和范围、已有本地演示段落、常见凭据模式及仅含本轮日志的补丁检查通过 |
+| GitHub API 及 `git ls-remote --exit-code --heads origin stable-search` | 0 | 个人 origin 为私有仓库，有推送权限。提交前本地分支与远端均为 `bae6509` |
+
+模拟数据为 B=6、G=2，共 12 条轨迹。零方差 4/6、全错 3/6、全对 1/6、可恢复 1/6、条件可恢复 1/2。有效一致组的平均证据样本方差为 0.15625，有效全错组为 0.25。总体 Pearson 0.14744，组内 Pearson 0.44721。零／部分／完整 Recall 桶的 EM 为 1/3、1/3、2/4。默认 SNR 保留 2/6 个组、4/12 条轨迹、全部答案方差和 0/1 个可恢复组。共搜索 13 次，非空 12/13，零增益 4/12，重复 Query 1/13，含历史文档的搜索 2/13，重复返回文档 2/15。这些数值来自覆盖边界条件的合成轨迹。
+
+实际 HotpotQA、检索服务、模型推理和训练均未运行。未安装依赖或下载资源。真实证据覆盖与相关性无实测结果。
