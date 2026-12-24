@@ -155,3 +155,36 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 | `git status --short --branch`、`python -B /tmp/check_l02_l03_sync.py` | 0 | 已跟踪文件和暂存区干净，仅原有个人文件未跟踪；266 个基线文件除允许日志外哈希不变 |
 
 本节记录已经完成的 f040d5e 推送与核验事实。本节和最终进度将再作一次文档归档提交并普通推送，最终 SHA 通过实际 Git 结果与交付回复核对，不编造自引用提交号。未改模型或训练代码，未推进 L04，未覆盖、删除或上传个人环境与学习文件。
+
+## 2026-12-24：L04 SNR Filtering 独立模块
+
+- 用户明确授权 L04、CPU 测试与 Commit/Push；不加载模型、不接入训练、不实施 Evidence Advantage。
+- 基线：`7715820d9611416e6262427a3d4f93d9d4aa9d4c`，stable-search，已跟踪文件/暂存区干净；原有 docs/local_environment_zh.md、environment/、experiments/ 未跟踪，guides 被忽略，全部保留。
+- 范围：新增 rollout_filter.py、对应 CPU 单元测试及 docs/l04_snr_filtering.md，只更新 PROGRESS.md/EXPERIMENTS.md；L03 与原训练代码不改。
+- 保留快照：`python -B` 内联 SHA-256 脚本退出 0，266 个既有文件摘要保存至 `/tmp/l04-baseline.json`。
+
+### 原文与官方实现核对事实
+
+- web 访问 arXiv:2604.06268 的 abstract/HTML/PDF，核实 v1 日期及用户指定章节。在本次版本中 §4.1/H.1 不是筛选定义；实际规则在 §3.3/G.1。论文链接、公式和差异定位归档到 `docs/l04_snr_filtering.md`。
+- 官方仓库树路径查询 `gh api 'repos/mll-lab-nu/RAGEN/git/trees/main?recursive=1' ...` 获准联网后退出 0，定位 ragen/trainer/rollout_filter.py。
+- `gh api repos/mll-lab-nu/RAGEN/commits/main --jq '{sha: .sha, tree: .commit.tree.sha, date: .commit.committer.date}'` 退出 0，确认 commit=9d021fc782a4a9e8e047f13c1cd706b32f16d8f2，tree=4dbf92c3e0e65742127ed18a6100b534ddb2ec3a，commit 日期 2026-10-28；未把根树对象当作版本提交。
+- web 读取上述固定 commit 的原始 rollout_filter.py，核实 std 评分和绝对 selection_eps；未执行或复制官方训练代码。若干官方 guide/test raw 链接与 PDF 截图工具不可用，未把这些访问失败当作读过或测试通过；公式由可访问的 HTML 及 PDF 文本核对。
+- 采用用户指定的样本方差累计公式；与官方代码差异、全零/并列/浮点/随机等自行决定的工程处理明确区分。未宣称复现论文训练结果。
+
+### CPU 测试及仓库状态
+
+| 实际命令/检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| `cat AGENTS.md PROJECT_PLAN.md`、读取 PROGRESS.md/docs/architecture.md/L03 实现与测试、`git status --short --branch` | 0 | 完整计划已读取，范围由本轮用户指令扩展至 L04；原先个人文件保持本地 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t . -v` | 0 | 55 项全部通过，0.496s（L03 27 + L04 28）；没有测试失败；只执行 CPU 工具 |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl --jq '{private: .private, visibility: .visibility, default_branch: .default_branch, push: .permissions.push}'` | 0 | 个人仓库仍 private=true、visibility=private，default_branch=stable-search，push=true |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch origin` | 0 | 刷新个人远端引用，不更改工作区 |
+| `git rev-list --left-right --count HEAD...origin/stable-search` | 0 | 提交前 `0 0`，远端无待合并更新 |
+
+手算预期：回报 [0,4]/[0,2]/[1,1] 的样本方差为 [8,2,0]，rho=.8 保留第一组，方差质量比 .8，组/轨迹保留比均 1/3。另有 [8,2,.5] 方差、rho=.75 的案例，专门排除标准差累计与固定数量的误实现。
+
+覆盖事实：四策略、50 个 rho/seed 等量随机子用例、40 个策略/排列组合、完整组与跨源 UID、稳定并列、全零/空 Batch、单成员拒绝、非等长组分别记录两种保留率、相对精度边界、1e-100/1e100 奖励缩放、NaN/Inf/溢出、字段同步复制、私有 RNG。指标为模拟数据统计，不是训练收益。
+
+未运行：官方测试、模型/Tokenizer、真实检索、Ray/vLLM/FSDP、CUDA 计算、正式训练、Evidence 算法。未安装依赖或下载大型模型/数据/索引。不承诺分布式整除/更新 Token 数或 GPU 时间已验收。后续 Evidence 组合必须先判断可恢复组，当前模块没有证据保护逻辑。
+
+归档前验收：`python -B /tmp/l04_validate.py` 和 `git diff --check` 均退出 0；266 个基线文件除两份授权日志外哈希不变，L03、原训练代码与个人文件保留。五个拟提交路径的 Python 语法、Markdown 格式/相对链接、大小、常见凭据模式与 origin 目标检查通过；模式检查无命中但不保证无漏检。验收脚本/快照仅在 `/tmp`，不纳入版本管理。
