@@ -2,7 +2,7 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- 当前任务：L04 SNR Filtering 独立模块；实现与 CPU 测试验收通过，待归档推送。
+- 当前任务：L04 SNR Filtering 独立模块已验收并推送；未开始 L05。
 - 阶段状态：复用 L03 完成 none/snr/nonzero/random；55 项 CPU 测试通过，详细公式与工程差异见 `docs/l04_snr_filtering.md`；其他个人文件保留本地。
 - 范围：用户本轮明确授权 L04 独立算法、测试及 Git Commit/Push；不接入训练，不加载模型，不实施 L05。AGENTS.md 中“仅 L01”为此前阶段限制，以用户后续明确指令为准。
 - 完整项目计划：`PROJECT_PLAN.md` 包含 L01–L08、远端阶段与正式实验路线，本轮未修改。
@@ -161,3 +161,11 @@
 - 验收：55 项 CPU 单元测试全通过（原 L03 27 + L04 28），包括手算、50 个随机等量子用例和 40 个策略/打乱组合。未加载模型、启动训练或实现 Evidence Advantage；运行记录见 `EXPERIMENTS.md`。
 - Git 范围限定为新增模块、测试、技术文档及两份根日志；仅推送个人私有 origin，个人环境/学习文件不纳入。
 - 下一步：待用户授权后推进 L05；真实训练接入与可恢复组组合策略尚未实施。
+
+
+### L04 提交与私有远端核验
+
+- 功能提交：`faa9c914eb55f26f2ad931f77b557d0b4b309cb9`，5 个文件，仅 L04 模块、测试、文档和两份根日志。
+- 普通快进 push origin stable-search 成功；ls-remote 实查个人远端、HEAD、origin/stable-search 三者一致，领先/落后 `0 0`。
+- 推送后再次确认 private=true、visibility=private、默认分支 stable-search；未写 upstream。已跟踪文件干净，仅既有个人文件未跟踪。
+- 266 个基线文件除授权日志外哈希不变；本节核验记录另作文档提交同步，最终 SHA 以 Git 及交付回复为准。

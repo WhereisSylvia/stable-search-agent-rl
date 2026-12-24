@@ -188,3 +188,18 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 未运行：官方测试、模型/Tokenizer、真实检索、Ray/vLLM/FSDP、CUDA 计算、正式训练、Evidence 算法。未安装依赖或下载大型模型/数据/索引。不承诺分布式整除/更新 Token 数或 GPU 时间已验收。后续 Evidence 组合必须先判断可恢复组，当前模块没有证据保护逻辑。
 
 归档前验收：`python -B /tmp/l04_validate.py` 和 `git diff --check` 均退出 0；266 个基线文件除两份授权日志外哈希不变，L03、原训练代码与个人文件保留。五个拟提交路径的 Python 语法、Markdown 格式/相对链接、大小、常见凭据模式与 origin 目标检查通过；模式检查无命中但不保证无漏检。验收脚本/快照仅在 `/tmp`，不纳入版本管理。
+
+
+### L04 提交、推送与真实远端验证
+
+| 实际命令/检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| 精确 `git add` 五个 L04 路径；`git diff --cached --check`、暂存集合与工作文件内容一致性检查 | 0 | 只暂存 rollout_filter.py、test_rollout_filter.py、l04_snr_filtering.md、PROGRESS.md、EXPERIMENTS.md；无个人文件 |
+| `git -c user.name=liu -c user.email=142184802+WhereisSylvia@users.noreply.github.com commit -m "feat: add L04 sample-variance rollout filtering strategies"` | 0 | faa9c914eb55f26f2ad931f77b557d0b4b309cb9，5 个文件；原代码未改 |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin stable-search` | 0 | 普通快进 7715820..faa9c91；无强推、无 upstream 写入 |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ls-remote --heads origin stable-search` | 0 | 真实远端 refs/heads/stable-search 返回 faa9c914eb55f26f2ad931f77b557d0b4b309cb9 |
+| `git rev-parse HEAD origin/stable-search`、`git rev-list --left-right --count HEAD...origin/stable-search` | 0 | 与真实远端一致；`0 0` |
+| 推送后 GitHub API private/visibility/default_branch 查询 | 0 | private=true、visibility=private、stable-search |
+| `git status --short --branch`、`python -B /tmp/l04_validate.py` | 0 | 已跟踪文件和暂存区干净；266 个基线文件除允许日志外哈希不变；仅既有个人文件未跟踪 |
+
+本节为已完成的功能提交同步实测；核验记录本身另作纯文档归档提交推送，再次核对最终真实远端 SHA，避免写入自引用哈希。没有新增算法或重复启动训练。
