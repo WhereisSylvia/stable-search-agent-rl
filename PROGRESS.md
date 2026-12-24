@@ -2,8 +2,8 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- 当前任务：L02/L03 版本归档与个人私有仓库同步；L03 已验收，L02 文档归档准备推送。
-- 阶段状态：L03 提交 `b406754` 已复核，27 项 CPU 测试本轮复跑通过；L02 架构文档与验收记录应纳入版本管理，其他个人文件保留本地。
+- 当前任务：L02/L03 版本归档与个人私有仓库同步已完成；不推进 L04。
+- 阶段状态：L03 提交 `b406754` 与 L02 文档归档提交 `f040d5e` 已推送并通过真实远端核验，27 项 CPU 测试复跑通过；其他个人文件保留本地。
 - 范围：用户本轮授权必要文档提交、推送及远端核验；不推进 L04，不修改原训练代码。AGENTS.md 中“仅 L01”为此前阶段限制，以用户后续明确指令为准。
 - 完整项目计划：`PROJECT_PLAN.md` 包含 L01–L08、远端阶段与正式实验路线，本轮未修改。
 
@@ -140,3 +140,12 @@
 - 继续仅保留本地：`docs/local_environment_zh.md`、`environment/searchr1-pip-freeze.txt`、`experiments/README.md`、`experiments/step01_tensor_flow.py`；`guides/` 仍被忽略，不将此次项目归档授权扩大为个人文件上传授权。
 - 实测：27 项 CPU unittest 通过；GitHub API 确认个人 origin 为 private、默认分支 stable-search 且有 push 权限。fetch 后本地领先 1、落后 0，仅 L03 待推送；未写 upstream。
 - 推送前核对文档格式、链接、敏感信息模式、提交范围及个人文件哈希；本轮执行事实见 `EXPERIMENTS.md`。实际推送与远端核验结果将在后续记录中补齐。
+
+
+### 本轮同步验收结果
+
+- L02 归档提交：`f040d5eff320132f3b57447d01510574c9a1d1ed`，仅 architecture.md、PROGRESS.md、EXPERIMENTS.md；保留原 L03 提交 `b406754`，无历史改写。
+- 普通快进推送 `origin stable-search` 退出 0；`git ls-remote` 实查远端 stable-search、HEAD、origin/stable-search 均为上述归档 SHA，领先/落后为 `0 0`。
+- 推送后 GitHub API 再次确认 private=true、visibility=private、默认分支 stable-search；未推送 upstream。
+- 已跟踪文件及暂存区干净；其他个人文件仍未跟踪，guides 仍被忽略，266 个基线文件除授权日志外哈希不变。
+- 本段为同步核验记录，将另作文档提交同步；最终归档提交 SHA 以 Git 与最终交付回复为准，避免记录自引用哈希。

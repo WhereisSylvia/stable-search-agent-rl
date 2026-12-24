@@ -140,3 +140,18 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 本轮只归档 architecture.md 与两个根日志，不修改原训练代码或 L03 实现，不安装依赖、下载资源或启动训练。使用已核实账号 noreply 邮箱提交，不更改现有 Git 身份配置；认证交由 gh，不输出 token。推送与验证事实在完成后另行追加，不把准备状态写成已同步。
 
 归档前验收：`python -B /tmp/check_l02_l03_sync.py` 与 `git diff --check` 均退出 0；266 个基线文件除两个授权日志外哈希不变，architecture.md 保持 L02 原文。文档格式/相对链接、L02/L03 拟推送范围、常见凭据模式与文件大小检查通过；个人文件仍未跟踪，guides 仍未纳入版本管理。模式检查存在漏检边界，未据此宣称绝对无敏感内容。
+
+
+### L02/L03 实际提交、推送与远端核验
+
+| 实际命令/检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| `git add -- docs/architecture.md PROGRESS.md EXPERIMENTS.md`；`git diff --cached --check` 与暂存路径集合检查 | 0 | 严格限定 3 个项目文档；未暂存个人文件；暂存内容无空白错误 |
+| `git -c user.name=liu -c user.email=142184802+WhereisSylvia@users.noreply.github.com commit -m "docs: archive L02 architecture audit and L02-L03 sync checks"` | 0 | 生成 f040d5eff320132f3b57447d01510574c9a1d1ed，3 个文件；原 L03 提交 b406754 保留 |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin stable-search` | 0 | 普通快进 bb0c402..f040d5e，一并推送 L03 与 L02 归档；无强推、无 upstream 写入 |
+| `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' ls-remote --heads origin stable-search` | 0 | 真实远端 refs/heads/stable-search 为 f040d5eff320132f3b57447d01510574c9a1d1ed |
+| `git rev-parse HEAD origin/stable-search`、`git rev-list --left-right --count HEAD...origin/stable-search` | 0 | 本地两 SHA 与真实远端一致；领先/落后 `0 0` |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl --jq '{private: .private, visibility: .visibility, default_branch: .default_branch}'` | 0 | 推送后仍 private=true、visibility=private、default_branch=stable-search |
+| `git status --short --branch`、`python -B /tmp/check_l02_l03_sync.py` | 0 | 已跟踪文件和暂存区干净，仅原有个人文件未跟踪；266 个基线文件除允许日志外哈希不变 |
+
+本节记录已经完成的 f040d5e 推送与核验事实。本节和最终进度将再作一次文档归档提交并普通推送，最终 SHA 通过实际 Git 结果与交付回复核对，不编造自引用提交号。未改模型或训练代码，未推进 L04，未覆盖、删除或上传个人环境与学习文件。
