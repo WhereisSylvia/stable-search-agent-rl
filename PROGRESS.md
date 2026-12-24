@@ -2,10 +2,9 @@
 
 ## 当前状态（2026-12-24，Asia/Shanghai）
 
-- L05.1 已通过本地验收。逐轮累计证据召回率、增量奖励、最终奖励和两类有效性标记均已实现。
-- CPU 单测共 63 项通过，含 L05.1 的 8 项和 L03/L04 的 55 项回归。见 [运行记录](EXPERIMENTS.md#l051-evidence-reward-验收)。
-- 用户本轮授权 L05.1、设计文档更新及 Commit/Push。L05.2～L05.5 为后续任务，训练接入与 HotpotQA 证据 ID 映射待验证。
-- [项目计划](PROJECT_PLAN.md) 已拆分 L05，正式路线更新为 A → B → E1 → E2。候选方案与指标见 [独立设计文档](docs/l05_evidence_design.md)。
+- L05.2 已通过本地验收。实现可恢复问题组识别、轨迹级 Evidence Advantage、两种掩码、组方差及四项比例。
+- CPU 单测共 73 项通过，含 L05.2 的 10 项及 L03～L05.1 的 63 项回归。见 [运行记录](EXPERIMENTS.md#l052-evidence-advantage-验收)。
+- 本轮授权范围为 L05.2、文档更新及 Commit/Push。后续按 [项目计划](PROJECT_PLAN.md) 推进 L05.3 的 Search Action Mask 与搜索轮次映射。
 
 ## 仓库基线与个人文件
 
@@ -175,3 +174,9 @@
 - [奖励模块](stable_search/evidence_reward.py) 接收与 L03 UID、轨迹索引对齐的文档字段，按规范化 ID 精确计分。实际空检索记为有效搜索，尾部 padding 延续 Recall，缺失和空证据标注显式无效。
 - [CPU 单测](tests/stable_search/test_evidence_reward.py) 采用 `B=4, G=4, T=3`，覆盖手算、无搜索与空结果、重复和无关检索、轮数与 padding、无效标注、打乱对齐及奖励恒等式。
 - 下一步按计划进入 L05.2，识别可恢复组并验证轨迹级 Evidence Advantage。真实 HotpotQA 标注到检索文档 ID 的映射在 L07 验证。
+
+## L05.2 Evidence Advantage 验收
+
+- [信用分配模块](stable_search/credit_assignment.py) 复用 L03 复合 UID 分组、样本方差和 L05.1 奖励。按全零 EM、标准文档集合有效一致、预期完整组大小和证据样本方差筛选辅助项，轨迹输出维持输入行序。
+- 方差阈值默认 `1e-8`，标准化 epsilon 默认 `1e-6`。保留 E2 所需的逐轮增量奖励。统计分母和边界见 [L05 设计文档](docs/l05_evidence_design.md#l052-可恢复组与轨迹级-evidence-advantage)。
+- [CPU 单测](tests/stable_search/test_credit_assignment.py) 覆盖 `B=4, G=4` 四类问题组、异常输入、标注缺失与不一致、跨源 UID、轨迹打乱、组大小边界和手算标准化。

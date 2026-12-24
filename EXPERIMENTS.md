@@ -219,3 +219,18 @@ L02 验收：静态源码与文档验收通过。SNR 原文公式未核对，Evi
 | `python -B /tmp/l051-7l3bcxr7/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l051-7l3bcxr7/commit.patch` | 0 | 拟提交的 6 个路径通过语法、链接、计划一致性、常见凭据模式及补丁校验。验证 266 个既有文件内容及两份本地演示段落保留 |
 
 测试覆盖标注缺失与空标注、真实零分、打乱后的 UID/轨迹对齐、逐轮累计单调、增量求和、值域及 `T=0`。未运行真实数据、检索服务、模型或训练，表中数值均为 CPU 模拟结果。E1/E2 的效果、GPU 预算和 HotpotQA 映射覆盖均待验证。
+
+## L05.2 Evidence Advantage 验收
+
+本次基线为 `2f0b16a`。验收在现有 `searchr1` 环境使用 CPU 模拟数据，`B=4, G=4`，并保留 `T=3` 的 L05.1 轮次输出。
+
+| 实际命令或检查 | 退出状态 | 实际结果 |
+| --- | --- | --- |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_credit_assignment -v` | 0 | 10 项通过，0.211 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest tests.stable_search.test_group_utils tests.stable_search.test_rollout_filter tests.stable_search.test_evidence_reward` | 0 | L03～L05.1 的 63 项回归通过，0.509 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t .` | 0 | 73 项通过，0.571 秒 |
+| `CUDA_VISIBLE_DEVICES='' python -B -`，对单组手算例断言掩码、方差、优势与逐轮增量 | 0 | 方差 `0.16666666666666666`，优势 `[-1.2247418713989375, 0, 0, 1.2247418713989375]`。组可恢复，最后一条轨迹增量仍为 `[0.5, 0.5, 0]` |
+| `gh api repos/WhereisSylvia/stable-search-agent-rl` 与 `git ls-remote --exit-code --heads origin stable-search` | 0 | `private=true`、`visibility=private`、`push=true`，远端起始 SHA 与本地基线一致 |
+| `python -B /tmp/l052-uep5aliw/prepare.py`、`git diff --check`、`git apply --cached --check /tmp/l052-uep5aliw/commit.patch` | 0 | 核对 6 个路径的语法、文档链接、内容一致性、提交范围和常见凭据模式。268 个既有文件内容及两份本地演示段落保留 |
+
+四组模拟 Batch 实测 Zero-Variance Ratio 为 `3/4`，All-Wrong Ratio 为 `2/4`，Recoverable Ratio 为 `1/4`，Conditional Recoverable Ratio 为 `1/2`。两个条件分母组均完整且标注有效一致，其中一组证据奖励恒定。组大小异常和无效证据用例保留诊断方差，辅助 Advantage 为零。测试只验证 CPU 逻辑与行级对齐，未加载模型、运行真实检索或启动训练。E1/E2 的训练效果仍待验证。

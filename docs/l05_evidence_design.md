@@ -1,6 +1,6 @@
 # L05 Evidence-aware Advantage 设计
 
-L05.1 交付独立的 CPU 证据奖励。E1、E2 及训练接入属于 L05.2～L05.5 的候选设计。任务分解与实验优先级见 [项目计划](../PROJECT_PLAN.md)。
+L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。E1 和 E2 的训练接入属于后续设计。任务分解与实验优先级见 [项目计划](../PROJECT_PLAN.md)。
 
 ## 候选算法与适用范围
 
@@ -8,7 +8,8 @@ L05.1 交付独立的 CPU 证据奖励。E1、E2 及训练接入属于 L05.2～L
 
 1. 所有轨迹最终答案均答错，以答案正确性（EM）判定。
 2. 问题的证据标注有效，所有轨迹使用同一份有效的标准文档集合。
-3. 最终轨迹级 Evidence Reward 在组内的方差严格大于零。单成员组无法提供组内证据差异。
+3. 最终轨迹级 Evidence Reward 的组内样本方差严格大于阈值，默认 `1e-8`。
+4. 组内轨迹数等于预期 Group Size，且至少有两条轨迹。
 
 先识别候选组，再与 L04 的 SNR 选择结果联合处理。可恢复组保留方式、各组配额及空批处理在 L05.5 验收。L05.3 负责将真实检索轮与可参与更新的 Query Token 对齐。相关训练边界见 [架构审计](architecture.md) 和 [L04 筛选接口](l04_snr_filtering.md)。
 
@@ -89,16 +90,64 @@ print(rewards.final_rewards.tolist())
 
 ### 算法局限
 
-当前按实际返回的文档 ID 计分，粒度为整篇文档。分数受检索与标注覆盖限制，尚未度量支持句、排序、上下文截断后模型实际可见的证据、证据利用或答案正确性。HotpotQA `supporting_facts` 标题到检索文档 ID 的映射及覆盖率留给 L07 验证。评分只接受已经规范化的 ID 精确匹配。来源间 UID 按复合键隔离，同源唯一性和同组标签一致性由调用方保证，L05.2 再验证组级条件。
+当前按实际返回的文档 ID 计分，粒度为整篇文档。分数受检索与标注覆盖限制，尚未度量支持句、排序、上下文截断后模型实际可见的证据、证据利用或答案正确性。HotpotQA `supporting_facts` 标题到检索文档 ID 的映射及覆盖率留给 L07 验证。评分只接受已经规范化的 ID 精确匹配。来源间 UID 按复合键隔离，同源 UID 唯一性由调用方保证，组内标签一致性由 L05.2 检查。
+
+## L05.2 可恢复组与轨迹级 Evidence Advantage
+
+对含 `m≥2` 条轨迹的问题组 `q`，分别计算答案奖励和最终证据奖励的样本方差。记 `x_i` 为任一类奖励、`μ_x(q)` 为其组内均值。
+
+```text
+s²_x(q) = Σ_i∈q (x_i − μ_x(q))² / (m − 1)
+A_e(i)  = (R_e(i) − μ_e(q)) / (sqrt(s²_e(q)) + eps)  若 q 可恢复
+A_e(i)  = 0                                        其他情况
+```
+
+`variance_threshold` 默认为 `1e-8`，严格比较 `s²_e > variance_threshold`，仅决定组是否可恢复。`eps` 默认为 `1e-6`，仅加在样本标准差之后。允许阈值为零，epsilon 必须为正，两者均须有限。答案全错用二值 EM 全为零判定，答案的零方差按精确零统计。
+
+### 接口与输出
+
+```python
+compute_evidence_advantage(
+    uids, data_sources, answer_rewards, evidence_rewards, gold_docs, *,
+    expected_group_size: int, variance_threshold: float = 1e-8, eps: float = 1e-6,
+) -> EvidenceCredit
+```
+
+- `uids`、`data_sources` 和 `gold_docs` 为长度 `N` 的行级字段。`answer_rewards` 为 CPU Tensor `[N]`，每条轨迹一个数值型 EM（精确的 0 或 1）。使用 L03 模拟数据时，由调用方沿 Token 维求和得到 EM。
+- `evidence_rewards` 为同一批输入计算的 L05.1 `EvidenceRewards`。检查分数的形状、有限性与 `[0,1]` 值域，以及掩码的形状与布尔类型。标注必须每行都标为有效，且精确比较去重后的非空 `gold_docs` 集合。输入的 ID 顺序与重复项不影响集合比较。
+- 组级结果按 L03 的首次出现顺序排列，以 `groups.keys` 中的 `(data_source, uid)` 标识。轨迹级结果通过 `groups.rows` 写回原输入行，允许同组轨迹交错。`B` 为本批观察到的组数。
+
+| `EvidenceCredit` 字段 | 形状及类型 | 含义 |
+| --- | --- | --- |
+| `groups` | `TrajectoryGroups` | 复合 UID、每组原始行号和轨迹总数 |
+| `recoverable_group_mask` | `[B]` bool | 可恢复问题组 |
+| `recoverable_trajectory_mask` | `[N]` bool | 所属问题组可恢复的轨迹 |
+| `answer_reward_variance` | `[B]` float64 | 二值答案奖励样本方差 |
+| `evidence_reward_variance` | `[B]` float64 | 最终证据奖励样本方差 |
+| `evidence_advantage` | `[N]` float64 | 按组标准化的轨迹级优势 |
+| `evidence_rewards` | 原 `EvidenceRewards` | 保留原始逐轮增量 `[N,T]` 和搜索轮次掩码供 E2 使用 |
+| `metrics` | Python 字典 | 四项组比例及其计数 |
+
+新增 Tensor 在 CPU 上计算，统计与 Advantage 不建立梯度。E2 沿用 L05.1 的逐轮原始增量。同编号搜索轮次在不同轨迹中可能对应不同 Query，逐轮增量不做跨轨迹标准化。见 [实现](../stable_search/credit_assignment.py)。
+
+### 边界处理和局限
+
+完整性由观察到的组大小与显式的正整数 `expected_group_size` 比较。缺员或超额组仍输出样本方差，掩码为假，优势为零。单成员沿用 L03 的方差填零约定，`G=1` 时也不参与辅助训练。空批的组级和轨迹级新 Tensor 都为 `[0]`，四个比例均为 `None`。缺失、空或组内不一致的证据标注阻止整个问题组进入辅助项。其证据方差仍以传入的最终分数计算，可能含来自 L05.1 的无效标注零占位，只作诊断。
+
+输入分数中的 NaN、Inf、越界值及非二值 EM 会报错。该接口依赖调用方传入同一批、同一顺序的证据奖励与标注。组大小检查无法识别同源 UID 碰撞、重复轨迹或等长字段错位。文档召回差异衡量检索结果，模型对证据的使用及训练效果仍待验证。
+
+手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../tests/stable_search/test_credit_assignment.py) 和 [实验记录](../EXPERIMENTS.md#l052-evidence-advantage-验收)。
 
 ## 评价指标
 
-以下指标在 L06 实施。问题组指标基于筛选前的原始组，公开分母或样本数。零分母报告未定义。证据质量指标只统计有效标注的轨迹，并保留有效标注内真实零召回。实际搜索分母包含返回空结果的搜索，排除 padding。
+前四项问题组指标已在 L05.2 提供。其余指标在 L06 实施。问题组指标基于筛选前的原始组，公开分母或样本数。零分母报告未定义。证据质量指标只统计有效标注的轨迹，并保留有效标注内真实零召回。实际搜索分母包含返回空结果的搜索，排除 padding。
 
 | 指标 | 统计定义 |
 | --- | --- |
-| Recoverable Ratio | 可恢复问题组数 / 全部问题组数 |
-| Conditional Recoverable Ratio | 可恢复问题组数 / 标注有效的全错问题组数 |
+| Zero-Variance Ratio | 答案样本方差为零的问题组数 / 全部观察到的问题组数 |
+| All-Wrong Ratio | 答案奖励全部为零的问题组数 / 全部观察到的问题组数 |
+| Recoverable Ratio | 可恢复问题组数 / 全部观察到的问题组数 |
+| Conditional Recoverable Ratio | 可恢复问题组数 / 完整、至少两条轨迹且标注有效一致的全错问题组数，不以证据方差限定分母 |
 | Evidence Mapping Coverage | 能可靠映射到语料 ID 的标准支持文档条目数 / 待映射的标准支持文档条目数，按问题对标准文档去重 |
 | Evidence Recall | 有效标注轨迹的最终召回率均值，含无搜索轨迹 |
 | Full Evidence Hit Rate | 最终找到全部支持文档的轨迹数 / 有效标注轨迹数 |

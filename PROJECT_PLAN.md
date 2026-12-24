@@ -78,12 +78,12 @@
 | 任务 | 交付与验收 |
 | --- | --- |
 | L05.1 | Evidence Reward。计算最终召回率及逐轮增量奖励，输出证据标注与搜索轮次有效性。以 CPU 手算、padding、轨迹打乱及 L03/L04 回归验证。 |
-| L05.2 | 可恢复组识别与轨迹级 Evidence Advantage。验证组门槛、组内标准化与打乱后的行对齐。 |
+| L05.2 | 可恢复组识别与轨迹级 Evidence Advantage。验证二值 EM、证据有效一致、组完整性、样本方差阈值、组内标准化、组比例和打乱后的行对齐。 |
 | L05.3 | Search Action Mask 与搜索轮次映射。验证实际搜索轮与生成 Token 的对齐、空 Mask、标签及截断边界。 |
 | L05.4 | 辅助策略损失及梯度验证。验证非搜索位置的辅助直接梯度为零、空 Mask 安全以及固定样本下 lambda=0 的基线等价。 |
 | L05.5 | SNR 与证据可恢复组的联合筛选。验证先识别后筛选、整组保留、预算和 lambda=0 时回到 SNR 基线。 |
 
-E1 结合 SNR 与组内标准化的轨迹级 Evidence Advantage。E2 结合 SNR 与非负逐轮增量权重，对每次 Query 内的 Token 求平均，再对有效搜索动作求平均。两者的辅助项仅应用于全部答错、最终证据奖励方差非零且证据标注有效的问题组。
+E1 结合 SNR 与组内标准化的轨迹级 Evidence Advantage。E2 结合 SNR 与非负逐轮增量权重，对每次 Query 内的 Token 求平均，再对有效搜索动作求平均。两者的辅助项只应用于完整且至少两条轨迹、全部答错、证据标注有效一致、最终证据奖励样本方差严格大于阈值的问题组。L05.2 默认方差阈值为 `1e-8`，标准化 epsilon 为 `1e-6`。
 
 初始 lambda=0.1。搜索次数惩罚、重复检索惩罚和折扣累计奖励均列为条件触发的后续改进。候选方案、评价口径与待验证假设见 [L05 算法设计](docs/l05_evidence_design.md)。
 
@@ -93,7 +93,7 @@ E1 结合 SNR 与组内标准化的轨迹级 Evidence Advantage。E2 结合 SNR 
 
 保留 EM、F1、Group Reward Variance、Zero-Variance Ratio、平均搜索次数、重复搜索比例及检索文档重合度。
 
-补充 Recoverable Ratio、Conditional Recoverable Ratio、Evidence Mapping Coverage、Evidence Recall、Full Evidence Hit Rate、Zero-Gain Search Ratio、Evidence Gain per Search、不同搜索轮次的累计 Recall、EM given Full Evidence、辅助梯度比例和实际更新预算。口径见 [L05 评价指标](docs/l05_evidence_design.md#评价指标)。
+补充 All-Wrong Ratio、Recoverable Ratio、Conditional Recoverable Ratio、Evidence Mapping Coverage、Evidence Recall、Full Evidence Hit Rate、Zero-Gain Search Ratio、Evidence Gain per Search、不同搜索轮次的累计 Recall、EM given Full Evidence、辅助梯度比例和实际更新预算。口径见 [L05 评价指标](docs/l05_evidence_design.md#评价指标)。
 
 ### L07 — 数据准备
 
