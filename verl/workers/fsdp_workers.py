@@ -357,6 +357,8 @@ class ActorRolloutRefWorker(Worker):
         data = data.to('cuda')
 
         assert self._is_actor
+        device = torch.cuda.current_device()
+        torch.cuda.reset_peak_memory_stats(device)
         if self._is_offload_param:
             load_fsdp_param_and_grad(module=self.actor_module_fsdp,
                                      device_id=torch.cuda.current_device(),
@@ -381,6 +383,8 @@ class ActorRolloutRefWorker(Worker):
             self.actor_lr_scheduler.step()
             lr = self.actor_lr_scheduler.get_last_lr()[0]
             metrics['actor/lr'] = lr
+            metrics['actor/update_peak_allocated_gib'] = torch.cuda.max_memory_allocated(device) / 2**30
+            metrics['actor/update_peak_reserved_gib'] = torch.cuda.max_memory_reserved(device) / 2**30
 
             log_gpu_memory_usage('After update policy', logger=logger)
 

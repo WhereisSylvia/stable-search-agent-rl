@@ -1,11 +1,11 @@
 import torch
-import re
 from collections import defaultdict
 import os
 from typing import List, Dict, Any, Tuple
 from dataclasses import dataclass
 from .tensor_helper import TensorHelper, TensorConfig
 from verl import DataProto
+from verl.utils.reward_score.qa_em import SEARCH_ANSWER_ACTION
 from verl.utils.tracking import Tracking
 import shutil
 import requests
@@ -61,12 +61,8 @@ class LLMGenerationManager:
             skip_special_tokens=True
         )
 
-        responses_str = [resp.split('</search>')[0] + '</search>'
-                 if '</search>' in resp 
-                 else resp.split('</answer>')[0] + '</answer>'
-                 if '</answer>' in resp 
-                 else resp
-                 for resp in responses_str]
+        responses_str = [resp[:action.end()] if (action := SEARCH_ANSWER_ACTION.search(resp)) else resp
+                         for resp in responses_str]
 
         if self.config.no_think_rl:
             raise ValueError('stop')
@@ -91,6 +87,7 @@ class LLMGenerationManager:
 
         if next_obs_ids.shape[1] > self.config.max_obs_length:
             print(f"[WARNING] OBSERVATION TOO LONG, CONSIDER CHANGING YOUR CONFIG, {next_obs_ids.shape[1]} & {self.config.max_obs_length}")            
+            next_obs_ids, _ = self.tensor_fn.convert_pad_structure(next_obs_ids, pad_to_left=False)
             next_obs_ids = next_obs_ids[:, :self.config.max_obs_length]
 
         return next_obs_ids
@@ -243,7 +240,12 @@ class LLMGenerationManager:
         valid_action_stats = torch.zeros(gen_batch.batch['input_ids'].shape[0], dtype=torch.int)
         valid_search_stats = torch.zeros(gen_batch.batch['input_ids'].shape[0], dtype=torch.int)
         active_num_list = [active_mask.sum().item()]
-        rollings = gen_batch
+        first_mask = self.tensor_fn.create_attention_mask(original_left_side['input_ids'])
+        rollings = DataProto.from_dict({
+            'input_ids': original_left_side['input_ids'],
+            'attention_mask': first_mask,
+            'position_ids': self.tensor_fn.create_position_ids(first_mask),
+        }, meta_info=gen_batch.meta_info.copy())
 
         # Main generation loop
         for step in range(self.config.max_turns):
@@ -430,7 +432,7 @@ class LLMGenerationManager:
                     next_obs.append(f'\n\n<information>{search_results.pop(0).strip()}</information>\n\n')
                     dones.append(0)
                     valid_action.append(1)
-                    is_search.append(1)
+                    is_search.append(int(do_search))
                 else:
                     next_obs.append(f'\nMy previous action is invalid. \
 If I want to search, I should put the query between <search> and </search>. \
@@ -464,8 +466,7 @@ If I want to give the final answer, I should put the answer between <answer> and
                 
         for prediction in predictions:
             if isinstance(prediction, str): # for llm output
-                pattern = r'<(search|answer)>(.*?)</\1>'
-                match = re.search(pattern, prediction, re.DOTALL)
+                match = SEARCH_ANSWER_ACTION.search(prediction)
                 if match:
                     content = match.group(2).strip()  # Return only the content inside the tags
                     action = match.group(1)

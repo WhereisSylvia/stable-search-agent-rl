@@ -14,6 +14,7 @@ from stable_search.visible_evidence import mapping_index
 
 PROFILES = {
     "local": ("Qwen/Qwen2.5-0.5B-Instruct", 8, 8, 4, 1),
+    "smoke": ("Qwen/Qwen2.5-3B-Instruct", 8, 8, 4, 2),
     "pilot": ("Qwen/Qwen2.5-3B-Instruct", 64, 64, 8, 4),
     "formal": ("Qwen/Qwen2.5-3B-Instruct", 256, 512, 8, 4),
 }

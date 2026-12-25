@@ -16,6 +16,8 @@ import re
 import string
 import random
 
+SEARCH_ANSWER_ACTION = re.compile(r'<(search|answer)>(.*?)</\1>', re.DOTALL)
+
 def normalize_answer(s):
     def remove_articles(text):
         return re.sub(r"\b(a|an|the)\b", " ", text)
@@ -59,8 +61,11 @@ def subem_check(prediction, golden_answers):
     return score
 
 
-def extract_solution(solution_str):
+def extract_solution(solution_str, *, response_only=False):
     """Extract the equation from the solution string."""
+    if response_only:
+        action = SEARCH_ANSWER_ACTION.search(solution_str)
+        return action.group(2).strip() if action and action.group(1) == 'answer' else None
     # Remove everything before the first "Assistant:"
     # if "Assistant:" in solution_str:
     #     solution_str = solution_str.split("Assistant:", 1)[1]
@@ -82,7 +87,7 @@ def extract_solution(solution_str):
     return matches[-1].group(1).strip()
 
 
-def compute_score_em(solution_str, ground_truth, method='strict', format_score=0., score=1.):
+def compute_score_em(solution_str, ground_truth, method='strict', format_score=0., score=1., *, response_only=False):
     """The scoring function for exact match (EM).
 
     Args:
@@ -92,8 +97,8 @@ def compute_score_em(solution_str, ground_truth, method='strict', format_score=0
         format_score: the score for the format
         score: the score for the correct answer
     """
-    answer = extract_solution(solution_str=solution_str)
-    do_print = random.randint(1, 64) == 1
+    answer = extract_solution(solution_str=solution_str, response_only=response_only)
+    do_print = not response_only and random.randint(1, 64) == 1
     
     if do_print:
         print(f"--------------------------------")

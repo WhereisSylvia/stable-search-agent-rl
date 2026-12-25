@@ -140,7 +140,7 @@ def sample_counterfactuals(real, pool, n, *, seed, length_ratio, length_slack):
     window = max(length_slack, real.tokens * length_ratio)
     candidates = [
         item for item in pool.values()
-        if item.source[1] != real.source[1] and item.source[3] <= real.source[3]
+        if item.source[:2] != real.source[:2] and item.source[3] <= real.source[3]
         and bool(item.payload) == bool(real.payload) and abs(item.tokens - real.tokens) <= window
     ]
     # Each target has its own seed so group selection and skip decisions

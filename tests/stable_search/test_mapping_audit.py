@@ -153,6 +153,7 @@ class MappingAuditTest(unittest.TestCase):
         self.assertEqual([step["recall"] for step in scores["title"]["rounds"]], [1, 1, 1, 1])
         self.assertEqual([step["recall"] for step in scores["fact"]["rounds"]], [0, 0, 1, 1])
         self.assertEqual([step["new"] for step in scores["fact"]["rounds"]], [[], [], [0], []])
+        self.assertEqual([step["truncated_fact_ids"] for step in scores["fact"]["rounds"]], [[], [0], [], []])
         self.assertIsNone(scores["fact"]["rounds"][1]["document_matches"][0])
         self.assertFalse(scores["fact"]["rounds"][0]["document_matches"][0])
 
@@ -185,6 +186,7 @@ class MappingAuditTest(unittest.TestCase):
         score = assess_trajectory({"searches": [_search(_visible(headed, '"An article"'))]}, audited)
         self.assertEqual(score["fact"]["recall"], 0)
         self.assertEqual(score["title"]["recall"], 1)
+        self.assertEqual(score["fact"]["rounds"][0]["truncated_fact_ids"], [0])
 
     def test_cli_is_reproducible_with_gzip_and_without_site_packages(self):
         questions = [self.question, _question("fail", "Café (band)", "It toured Spain."),

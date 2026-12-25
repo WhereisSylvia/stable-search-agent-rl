@@ -120,6 +120,14 @@ def apply_kl_penalty(data: DataProto, kl_ctrl: core_algos.AdaptiveKLController, 
     return data, metrics
 
 
+def _repeat_for_rollout(batch_dict, n_agent, do_search):
+    batch = DataProto.from_single_dict(batch_dict)
+    if do_search:
+        # Different prompt occurrences can share a source index.
+        batch.non_tensor_batch['uid'] = np.arange(len(batch), dtype=object)
+    return batch.repeat(repeat_times=n_agent, interleave=True)
+
+
 def compute_advantage(data: DataProto, adv_estimator, gamma=1.0, lam=1.0, num_repeat=1):
     # prepare response group
     # TODO: add other ways to estimate advantages
@@ -215,6 +223,8 @@ def compute_data_metrics(batch, use_critic=True):
         # reward
         'critic/rewards/mean':
             torch.mean(sequence_reward).detach().item(),
+        'critic/rewards/std':
+            sequence_reward.std(unbiased=False).detach().item(),
         'critic/rewards/max':
             torch.max(sequence_reward).detach().item(),
         'critic/rewards/min':
@@ -373,6 +383,7 @@ class RayPPOTrainer(object):
         from torch.utils.data import DataLoader
         # TODO: we have to make sure the batch size is divisible by the dp size
         from verl.utils.dataset.rl_dataset import RLHFDataset, collate_fn
+        data_seed = self.config.data.get('seed', 42)
         self.train_dataset = RLHFDataset(parquet_files=self.config.data.train_files,
                                          tokenizer=self.tokenizer,
                                          prompt_key=self.config.data.prompt_key,
@@ -384,13 +395,15 @@ class RayPPOTrainer(object):
             if self.config.data.train_data_num > len(self.train_dataset.dataframe):
                 print(f"[WARNING] training dataset size is smaller than desired size. Using the dataset as the original size {len(self.train_dataset.dataframe)}")
             else:
-                self.train_dataset.dataframe = self.train_dataset.dataframe.sample(self.config.data.train_data_num, random_state=42)
+                self.train_dataset.dataframe = self.train_dataset.dataframe.sample(
+                    self.config.data.train_data_num, random_state=data_seed)
         print(f"filtered training dataset size: {len(self.train_dataset.dataframe)}")
 
         self.train_dataloader = DataLoader(dataset=self.train_dataset,
                                            batch_size=self.config.data.train_batch_size,
                                            shuffle=self.config.data.shuffle_train_dataloader,
                                            drop_last=True,
+                                           generator=torch.Generator().manual_seed(data_seed),
                                            collate_fn=collate_fn)
 
         self.val_dataset = RLHFDataset(parquet_files=self.config.data.val_files,
@@ -404,7 +417,8 @@ class RayPPOTrainer(object):
             if self.config.data.val_data_num > len(self.val_dataset.dataframe):
                 print(f"[WARNING] validation dataset size is smaller than desired size. Using the dataset as the original size {len(self.val_dataset.dataframe)}")
             else:
-                self.val_dataset.dataframe = self.val_dataset.dataframe.sample(self.config.data.val_data_num, random_state=42)
+                self.val_dataset.dataframe = self.val_dataset.dataframe.sample(
+                    self.config.data.val_data_num, random_state=data_seed)
         print(f"filtered validation dataset size: {len(self.val_dataset.dataframe)}")
 
         self.val_dataloader = DataLoader(dataset=self.val_dataset,
@@ -423,6 +437,8 @@ class RayPPOTrainer(object):
         total_training_steps = len(self.train_dataloader) * self.config.trainer.total_epochs
 
         if self.config.trainer.total_training_steps is not None:
+            if not 1 <= self.config.trainer.total_training_steps <= total_training_steps:
+                raise ValueError("total_training_steps must be positive and fit within the configured epochs")
             total_training_steps = self.config.trainer.total_training_steps
 
         self.total_training_steps = total_training_steps
@@ -698,8 +714,8 @@ class RayPPOTrainer(object):
                 metrics = {}
                 timing_raw = {}
 
-                batch: DataProto = DataProto.from_single_dict(batch_dict)
-                batch = batch.repeat(repeat_times=self.config.actor_rollout_ref.rollout.n_agent, interleave=True)
+                batch = _repeat_for_rollout(batch_dict, self.config.actor_rollout_ref.rollout.n_agent,
+                                            self.config.do_search)
 
                 # pop those keys for generation
                 gen_batch = batch.pop(batch_keys=['input_ids', 'attention_mask', 'position_ids'])
@@ -731,6 +747,10 @@ class RayPPOTrainer(object):
                                 initial_input_ids=first_input_ids,
                             )
 
+                        prompt_width = final_gen_batch_output.batch['prompts'].shape[-1]
+                        if not final_gen_batch_output.batch['info_mask'][:, prompt_width:].any():
+                            raise RuntimeError("Search rollout batch contains no actor-generated response tokens")
+
                         # final_gen_batch_output.batch.apply(lambda x: x.long(), inplace=True)
                         for key in final_gen_batch_output.batch.keys():
                             final_gen_batch_output.batch[key] = final_gen_batch_output.batch[key].long()
@@ -739,10 +759,6 @@ class RayPPOTrainer(object):
                             output = self.actor_rollout_wg.compute_log_prob(final_gen_batch_output)
                             final_gen_batch_output = final_gen_batch_output.union(output)
 
-                        # batch.non_tensor_batch['uid'] = np.array([str(uuid.uuid4()) for _ in range(len(batch.batch))],
-                        #                                         dtype=object)
-                        batch.non_tensor_batch['uid'] = batch.non_tensor_batch['index'].copy()
-                                            
                         # repeat to align with repeated responses in rollout
                         batch = batch.repeat(repeat_times=self.config.actor_rollout_ref.rollout.n, interleave=True)
                         batch = batch.union(final_gen_batch_output)
@@ -785,8 +801,17 @@ class RayPPOTrainer(object):
                             batch = batch.union(reward_tensor)
 
                         # we combine with rule-based rm
-                        reward_tensor = self.reward_fn(batch)
+                        with _timer('reward', timing_raw), torch.no_grad():
+                            reward_tensor = self.reward_fn(batch).detach()
                         batch.batch['token_level_scores'] = reward_tensor
+                        if self.config.do_search and self.config.algorithm.adv_estimator == 'grpo' and not self.use_rm:
+                            from stable_search.group_utils import compute_group_reward_stats, group_by_uid
+                            groups = group_by_uid(batch.non_tensor_batch['uid'], batch.non_tensor_batch['data_source'])
+                            stats = compute_group_reward_stats(groups, reward_tensor.cpu(), correction=1)
+                            metrics['reward/em'] = reward_tensor.sum(-1).mean().item()
+                            metrics['groups/before_filter'] = len(groups.keys)
+                            metrics['groups/after_filter'] = len(groups.keys)
+                            metrics['groups/raw_zero_variance_ratio'] = (stats.variance == 0).double().mean().item()
 
                         # compute rewards. apply_kl_penalty if available
                         if not self.config.actor_rollout_ref.actor.use_kl_loss:
@@ -840,16 +865,16 @@ class RayPPOTrainer(object):
                 # TODO: make a canonical logger that supports various backend
                 logger.log(data=metrics, step=self.global_steps)
 
-                self.global_steps += 1
-
                 if self.global_steps >= self.total_training_steps:
 
                     # perform validation after training
-                    if self.val_reward_fn is not None:
+                    if self.val_reward_fn is not None and self.config.trainer.get('val_after_train', True):
                         val_metrics = self._validate()
                         pprint(f'Final validation metrics: {val_metrics}')
                         logger.log(data=val_metrics, step=self.global_steps)
                     return
+
+                self.global_steps += 1
     
     def _create_loss_mask(self, batch, metrics):
         """Create loss mask for state tokens."""
@@ -862,6 +887,8 @@ class RayPPOTrainer(object):
         metrics.update({
             'state_tokens/total': loss_mask.sum().item(),
             'state_tokens/coverage': (loss_mask.sum() / response_mask.sum()).item(),
+            'state_tokens/observation': (response_mask.sum() - loss_mask.sum()).item(),
+            'state_tokens/nonzero_advantage': ((batch.batch['advantages'] != 0) & loss_mask.bool()).sum().item(),
         })
         
         return batch, metrics

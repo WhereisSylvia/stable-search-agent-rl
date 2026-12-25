@@ -12,7 +12,7 @@ from tqdm import tqdm
 import datasets
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 def load_corpus(corpus_path: str):
@@ -35,11 +35,11 @@ def load_docs(corpus, doc_idxs):
     results = [corpus[int(idx)] for idx in doc_idxs]
     return results
 
-def load_model(model_path: str, use_fp16: bool = False):
+def load_model(model_path: str, use_fp16: bool = False, device: str = "cuda"):
     model_config = AutoConfig.from_pretrained(model_path, trust_remote_code=True)
     model = AutoModel.from_pretrained(model_path, trust_remote_code=True)
     model.eval()
-    model.cuda()
+    model.to(device)
     if use_fp16: 
         model = model.half()
     tokenizer = AutoTokenizer.from_pretrained(model_path, use_fast=True, trust_remote_code=True)
@@ -62,14 +62,17 @@ def pooling(
         raise NotImplementedError("Pooling method not implemented!")
 
 class Encoder:
-    def __init__(self, model_name, model_path, pooling_method, max_length, use_fp16):
+    def __init__(self, model_name, model_path, pooling_method, max_length, use_fp16, device="cuda"):
         self.model_name = model_name
         self.model_path = model_path
         self.pooling_method = pooling_method
         self.max_length = max_length
         self.use_fp16 = use_fp16
+        self.device = torch.device(device)
 
-        self.model, self.tokenizer = load_model(model_path=model_path, use_fp16=use_fp16)
+        if use_fp16 and self.device.type == "cpu":
+            raise ValueError("CPU retrieval requires a float32 encoder")
+        self.model, self.tokenizer = load_model(model_path=model_path, use_fp16=use_fp16, device=self.device)
         self.model.eval()
 
     @torch.no_grad()
@@ -94,7 +97,7 @@ class Encoder:
                                 truncation=True,
                                 return_tensors="pt"
                                 )
-        inputs = {k: v.cuda() for k, v in inputs.items()}
+        inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
         if "T5" in type(self.model).__name__:
             # T5-based retrieval model
@@ -118,7 +121,8 @@ class Encoder:
         query_emb = query_emb.astype(np.float32, order="C")
         
         del inputs, output
-        torch.cuda.empty_cache()
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
 
         return query_emb
 
@@ -208,19 +212,22 @@ class DenseRetriever(BaseRetriever):
     def __init__(self, config):
         super().__init__(config)
         self.index = faiss.read_index(self.index_path)
+        self.corpus = load_corpus(self.corpus_path)
+        if self.index.ntotal != len(self.corpus):
+            raise ValueError("Dense index vector count must match the corpus row count")
         if config.faiss_gpu:
             co = faiss.GpuMultipleClonerOptions()
             co.useFloat16 = True
             co.shard = True
             self.index = faiss.index_cpu_to_all_gpus(self.index, co=co)
 
-        self.corpus = load_corpus(self.corpus_path)
         self.encoder = Encoder(
             model_name = self.retrieval_method,
             model_path = config.retrieval_model_path,
             pooling_method = config.retrieval_pooling_method,
             max_length = config.retrieval_query_max_length,
-            use_fp16 = config.retrieval_use_fp16
+            use_fp16 = config.retrieval_use_fp16,
+            device = config.retrieval_encoder_device,
         )
         self.topk = config.retrieval_topk
         self.batch_size = config.retrieval_batch_size
@@ -230,11 +237,10 @@ class DenseRetriever(BaseRetriever):
             num = self.topk
         query_emb = self.encoder.encode(query)
         scores, idxs = self.index.search(query_emb, k=num)
-        idxs = idxs[0]
-        scores = scores[0]
-        results = load_docs(self.corpus, idxs)
+        valid = idxs[0] >= 0
+        results = load_docs(self.corpus, idxs[0][valid])
         if return_score:
-            return results, scores.tolist()
+            return results, scores[0][valid].tolist()
         else:
             return results
 
@@ -250,20 +256,10 @@ class DenseRetriever(BaseRetriever):
             query_batch = query_list[start_idx:start_idx + self.batch_size]
             batch_emb = self.encoder.encode(query_batch)
             batch_scores, batch_idxs = self.index.search(batch_emb, k=num)
-            batch_scores = batch_scores.tolist()
-            batch_idxs = batch_idxs.tolist()
-
-            # load_docs is not vectorized, but is a python list approach
-            flat_idxs = sum(batch_idxs, [])
-            batch_results = load_docs(self.corpus, flat_idxs)
-            # chunk them back
-            batch_results = [batch_results[i*num : (i+1)*num] for i in range(len(batch_idxs))]
-            
-            results.extend(batch_results)
-            scores.extend(batch_scores)
-            
-            del batch_emb, batch_scores, batch_idxs, query_batch, flat_idxs, batch_results
-            torch.cuda.empty_cache()
+            for indices, distances in zip(batch_idxs, batch_scores):
+                valid = indices >= 0
+                results.append(load_docs(self.corpus, indices[valid]))
+                scores.append(distances[valid].tolist())
             
         if return_score:
             return results, scores
@@ -299,7 +295,8 @@ class Config:
         retrieval_pooling_method: str = "mean",
         retrieval_query_max_length: int = 256,
         retrieval_use_fp16: bool = False,
-        retrieval_batch_size: int = 128
+        retrieval_batch_size: int = 128,
+        retrieval_encoder_device: str = "cuda",
     ):
         self.retrieval_method = retrieval_method
         self.retrieval_topk = retrieval_topk
@@ -313,6 +310,7 @@ class Config:
         self.retrieval_query_max_length = retrieval_query_max_length
         self.retrieval_use_fp16 = retrieval_use_fp16
         self.retrieval_batch_size = retrieval_batch_size
+        self.retrieval_encoder_device = retrieval_encoder_device
 
 
 class QueryRequest(BaseModel):
@@ -334,27 +332,25 @@ def retrieve_endpoint(request: QueryRequest):
       "return_scores": true
     }
     """
-    if not request.topk:
-        request.topk = config.retrieval_topk  # fallback to default
+    topk = config.retrieval_topk if request.topk is None else request.topk
+    if topk < 1:
+        raise HTTPException(status_code=422, detail="topk must be positive")
 
     # Perform batch retrieval
-    results, scores = retriever.batch_search(
+    result = retriever.batch_search(
         query_list=request.queries,
-        num=request.topk,
+        num=topk,
         return_score=request.return_scores
     )
+    if not request.return_scores:
+        return {"result": result}
+    results, scores = result
     
     # Format response
     resp = []
     for i, single_result in enumerate(results):
-        if request.return_scores:
-            # If scores are returned, combine them with results
-            combined = []
-            for doc, score in zip(single_result, scores[i]):
-                combined.append({"document": doc, "score": score})
-            resp.append(combined)
-        else:
-            resp.append(single_result)
+        combined = [{"document": doc, "score": score} for doc, score in zip(single_result, scores[i])]
+        resp.append(combined)
     return {"result": resp}
 
 
@@ -367,8 +363,14 @@ if __name__ == "__main__":
     parser.add_argument("--retriever_name", type=str, default="e5", help="Name of the retriever model.")
     parser.add_argument("--retriever_model", type=str, default="intfloat/e5-base-v2", help="Path of the retriever model.")
     parser.add_argument('--faiss_gpu', action='store_true', help='Use GPU for computation')
+    parser.add_argument('--encoder_device', choices=('cpu', 'cuda'), default='cuda')
+    parser.add_argument('--batch_size', type=int, default=512)
+    parser.add_argument('--host', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=8000)
 
     args = parser.parse_args()
+    if args.topk < 1 or args.batch_size < 1:
+        parser.error("topk and batch_size must be positive")
     
     # 1) Build a config (could also parse from arguments).
     #    In real usage, you'd parse your CLI arguments or environment variables.
@@ -381,12 +383,13 @@ if __name__ == "__main__":
         retrieval_model_path=args.retriever_model,
         retrieval_pooling_method="mean",
         retrieval_query_max_length=256,
-        retrieval_use_fp16=True,
-        retrieval_batch_size=512,
+        retrieval_use_fp16=args.encoder_device == 'cuda',
+        retrieval_batch_size=args.batch_size,
+        retrieval_encoder_device=args.encoder_device,
     )
 
     # 2) Instantiate a global retriever so it is loaded once and reused.
     retriever = get_retriever(config)
     
     # 3) Launch the server. By default, it listens on http://127.0.0.1:8000
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=args.host, port=args.port)

@@ -59,15 +59,23 @@ class RewardManager():
             prompt_length = prompt_ids.shape[-1]
 
             valid_prompt_length = data_item.batch['attention_mask'][:prompt_length].sum()
-            valid_prompt_ids = prompt_ids[-valid_prompt_length:]
+            valid_prompt_ids = prompt_ids[prompt_length - valid_prompt_length:]
 
             response_ids = data_item.batch['responses']
-            valid_response_length = data_item.batch['attention_mask'][prompt_length:].sum()
-            valid_response_ids = response_ids[:valid_response_length]
+            actor_mask = data_item.batch.get('info_mask', data_item.batch['attention_mask'])
+            actor_positions = actor_mask[prompt_length:].nonzero(as_tuple=True)[0].tolist()
+            if not actor_positions:
+                continue
 
-            # decode
-            sequences = torch.cat((valid_prompt_ids, valid_response_ids))
-            sequences_str = self.tokenizer.decode(sequences)
+            # Tool observations separate generation turns. Decode the final actor
+            # segment without letting prompt or retrieval text supply answer tags.
+            end = actor_positions[-1]
+            start = end
+            for position in reversed(actor_positions[:-1]):
+                if position != start - 1:
+                    break
+                start = position
+            answer_text = self.tokenizer.decode(response_ids[start:end + 1])
 
             ground_truth = data_item.non_tensor_batch['reward_model']['ground_truth']
 
@@ -75,9 +83,10 @@ class RewardManager():
             data_source = data_item.non_tensor_batch['data_source']
             compute_score_fn = _select_rm_score_fn(data_source)
 
-            score = compute_score_fn(solution_str=sequences_str, ground_truth=ground_truth, format_score=self.format_score)
+            score = compute_score_fn(solution_str=answer_text, ground_truth=ground_truth,
+                                     format_score=self.format_score, response_only=True)
 
-            reward_tensor[i, valid_response_length - 1] = score
+            reward_tensor[i, end] = score
             # all_scores.append(score)
 
             if data_source not in already_print_data_sources:
@@ -85,7 +94,7 @@ class RewardManager():
 
             if already_print_data_sources[data_source] < self.num_examine:
                 already_print_data_sources[data_source] += 1
-                print(sequences_str)
+                print(self.tokenizer.decode(torch.cat((valid_prompt_ids, response_ids))))
         
         # print(f"[DEBUG] all_scores: {all_scores}")
         # print(f"[DEBUG] all_scores shape: {np.array(all_scores).shape}")
@@ -103,11 +112,23 @@ import hydra
 
 @hydra.main(config_path='config', config_name='ppo_trainer', version_base=None)
 def main(config):
+    validate_training_config(config)
     if not ray.is_initialized():
         # this is for local ray cluster
         ray.init(runtime_env={'env_vars': {'TOKENIZERS_PARALLELISM': 'true', 'NCCL_DEBUG': 'WARN'}})
 
     ray.get(main_task.remote(config))
+
+
+def validate_training_config(config):
+    mode = config.algorithm.get('mode', 'baseline')
+    if mode != 'baseline':
+        raise ValueError(f"Unsupported training mode {mode!r}. Only baseline is connected to the trainer.")
+    if config.do_search and config.actor_rollout_ref.rollout.n != 1:
+        raise ValueError("Search rollout requires rollout.n=1. Set rollout.n_agent for group size.")
+    if (config.do_search and config.algorithm.adv_estimator == 'grpo'
+            and not config.actor_rollout_ref.actor.state_masking):
+        raise ValueError("Search GRPO requires actor.state_masking=true to exclude observations.")
 
 
 @ray.remote

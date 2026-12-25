@@ -92,7 +92,9 @@ def _encode_variant(tokenizer, turn, observation, answer, max_tokens, metadata, 
 def _prepare_step(record, turn, real, pool, tokenizer, answer, options):
     record["real_context"] = real.provenance()
     max_tokens = options["max_context_tokens"]
-    encoded, failure = _encode_variant(tokenizer, turn, real, answer, max_tokens, record["real_context"], real=True)
+    real_encoding = {}
+    encoded, failure = _encode_variant(tokenizer, turn, real, answer, max_tokens, real_encoding, real=True)
+    record["real_context"].update(real_encoding)
     if encoded is not None:
         count = encoded.query_token_count
         record.update(query_token_count=count, query_alignment="aligned" if count else "not_l05_aligned")
@@ -111,8 +113,14 @@ def _prepare_step(record, turn, real, pool, tokenizer, answer, options):
     record["counterfactual_contexts"] = [item.provenance() for item in randoms]
     variants = [encoded]
     errors = []
+    encodings = {real.payload: (encoded, None, real_encoding)}
     for item, meta in zip(randoms, record["counterfactual_contexts"]):
-        candidate, failure = _encode_variant(tokenizer, turn, item, answer, max_tokens, meta, real=False)
+        if item.payload not in encodings:
+            encoding = {}
+            result, variant_error = _encode_variant(tokenizer, turn, item, answer, max_tokens, encoding, real=False)
+            encodings[item.payload] = result, variant_error, encoding
+        candidate, failure, encoding = encodings[item.payload]
+        meta.update(encoding)
         if not failure and candidate.answer_ids != encoded.answer_ids:
             failure = "answer_token_mismatch"
         if not failure and candidate.ids[:candidate.query_end] != encoded.ids[:encoded.query_end]:
@@ -190,6 +198,8 @@ def evaluate(manifest, rows, questions, tokenizer, scorer, options, *, audited=N
 
 
 def _load_questions(path, manifest, rows):
+    if manifest["kind"] == "real" and any(row["data_source"] != "hotpotqa" for row in rows):
+        raise ValueError("real D02 scoring requires a single HotpotQA archive and question split")
     source = load_questions(path)
     digest = questions_digest(source)
     expected = manifest.get("questions_sha256")

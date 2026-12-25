@@ -119,6 +119,7 @@ def append_search_step_ids(
     return torch.cat((previous, response_steps, info_steps), dim=1).gather(1, kept_columns)
 
 
+@torch.no_grad()
 def map_step_rewards_to_query_tokens(
     search_step_ids: torch.Tensor, evidence_rewards: EvidenceRewards
 ) -> torch.Tensor:

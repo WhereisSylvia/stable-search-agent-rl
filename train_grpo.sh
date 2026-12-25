@@ -1,5 +1,16 @@
-export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-export DATA_DIR='data/nq_search'
+#!/usr/bin/env bash
+set -euo pipefail
+
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
+DATA_DIR=${DATA_DIR:-data/nq_search}
+TRAIN_DATA_DIR=${TRAIN_DATA_DIR:-$DATA_DIR}
+TEST_DATA_DIR=${TEST_DATA_DIR:-$DATA_DIR}
+for dataset in "$TRAIN_DATA_DIR/train.parquet" "$TEST_DATA_DIR/test.parquet"; do
+    if [[ ! -r "$dataset" ]]; then
+        printf 'Missing or unreadable training input: %s\n' "$dataset" >&2
+        exit 1
+    fi
+done
 
 WAND_PROJECT='Search-R1'
 
@@ -12,8 +23,8 @@ WAND_PROJECT='Search-R1'
 # export BASE_MODEL='meta-llama/Llama-3.1-8B-Instruct'
 # export EXPERIMENT_NAME=nq-search-r1-grpo-llama3.1-8b-it-em
 
-export BASE_MODEL='Qwen/Qwen2.5-3B'
-export EXPERIMENT_NAME=nq-search-r1-grpo-qwen2.5-3b-em
+export BASE_MODEL="${BASE_MODEL:-Qwen/Qwen2.5-3B}"
+export EXPERIMENT_NAME="${EXPERIMENT_NAME:-nq-search-r1-grpo-qwen2.5-3b-em}"
 # export BASE_MODEL='Qwen/Qwen2.5-3B-Instruct'
 # export EXPERIMENT_NAME=nq-search-r1-grpo-qwen2.5-3b-it-em
 # export BASE_MODEL='Qwen/Qwen2.5-7B'
@@ -27,8 +38,8 @@ export VLLM_ATTENTION_BACKEND=XFORMERS # vllm + qwen2-7b with flash_attn has som
 # max_prompt_length = (config['training']['max_start_length'] + config['training']['max_response_length'] * (config['training']['max_turns'] - 1) + config['training']['max_obs_length'] * config['training']['max_turns'])
 
 PYTHONUNBUFFERED=1 python3 -m verl.trainer.main_ppo \
-    data.train_files=$TRAIN_DATA_DIR/train.parquet \
-    data.val_files=$TEST_DATA_DIR/test.parquet \
+    "data.train_files=$TRAIN_DATA_DIR/train.parquet" \
+    "data.val_files=$TEST_DATA_DIR/test.parquet" \
     data.train_data_num=null \
     data.val_data_num=null \
     data.train_batch_size=512 \
@@ -74,9 +85,8 @@ PYTHONUNBUFFERED=1 python3 -m verl.trainer.main_ppo \
     trainer.experiment_name=$EXPERIMENT_NAME \
     trainer.total_epochs=15 \
     trainer.total_training_steps=1005 \
-    trainer.default_hdfs_dir=null \
     trainer.default_local_dir=verl_checkpoints/$EXPERIMENT_NAME \
     max_turns=2 \
     retriever.url="http://127.0.0.1:8000/retrieve" \
     retriever.topk=3 \
-    2>&1 | tee $EXPERIMENT_NAME.log
+    2>&1 | tee "$EXPERIMENT_NAME.log"

@@ -106,7 +106,8 @@ def masked_sum(values, mask, axis=None):
 
 def masked_mean(values, mask, axis=None):
     """Compute mean of tensor with a masked values."""
-    return (values * mask).sum(axis=axis) / mask.sum(axis=axis)
+    weight = mask.sum(axis=axis)
+    return (values * mask).sum(axis=axis) / weight.masked_fill(weight == 0, 1)
 
 
 def masked_var(values, mask, unbiased=True):

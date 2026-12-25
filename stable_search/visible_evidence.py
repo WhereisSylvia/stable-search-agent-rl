@@ -26,22 +26,25 @@ def mapping_index(mapping, manifest):
 def _visible(document):
     text = document.get("model_text")
     if not isinstance(text, str):
-        return None, None
+        return None, None, {}
     title, body = quoted_passage(text)
     contents = document.get("contents")
     full_title, full_body = quoted_passage(contents)
     if not isinstance(contents, str) or not contents.startswith(text):
-        return title, None
+        return title, None, {}
+    provenance_title = full_title or _title_key(document.get("title"))
+    full = body_key(full_body)
+    key = (provenance_title, body_digest(full)) if provenance_title else None
+    returned = {key: len(full)} if key is not None else {}
     if full_title and not title:
         # Even a complete header without its newline exposes no body.
-        return (full_title if contents.startswith(text + "\n") else ""), {}
-    provenance_title = full_title or _title_key(document.get("title"))
-    visible, full = body_key(body), body_key(full_body)
+        return (full_title if contents.startswith(text + "\n") else ""), {}, returned
+    visible = body_key(body)
     # Only use the full archived body to identify a corpus witness. Require the
     # witness to fit in the visible prefix, including any needed terminator.
     if not full.startswith(visible):
-        return title, None
-    return title, {(provenance_title, body_digest(full)): len(visible)} if provenance_title else {}
+        return title, None, {}
+    return title, {key: len(visible)} if key is not None else {}, returned
 
 
 def _fact_hits(facts, coverage, *, partial=False):
@@ -87,8 +90,8 @@ def assess_trajectory(row, question, *, missing_status="not_audited"):
     if not title_mapped:
         title_ids.clear()
 
-    coverage, previous_facts = {}, set()
-    title_rounds, fact_rounds = [], []
+    coverage, returned_coverage, previous_facts = {}, {}, set()
+    title_rounds, fact_rounds, retrieval_rounds = [], [], []
     for search in row["searches"]:
         docs = search.get("documents")
         if docs is None:
@@ -102,7 +105,7 @@ def assess_trajectory(row, question, *, missing_status="not_audited"):
         round_coverage = {}
         unknown_title = unknown_fact = False
         for doc in docs:
-            title, prefix = _visible(doc)
+            title, prefix, full_prefix = _visible(doc)
             unknown_title |= title is None
             unknown_fact |= prefix is None
             if title in title_ids:
@@ -118,15 +121,24 @@ def assess_trajectory(row, question, *, missing_status="not_audited"):
             for body, length in (prefix or {}).items():
                 round_coverage[body] = max(length, round_coverage.get(body, 0))
                 coverage[body] = max(length, coverage.get(body, 0))
+            for body, length in full_prefix.items():
+                returned_coverage[body] = max(length, returned_coverage.get(body, 0))
         covered_facts = _fact_hits(facts, coverage) if fact_mapped else set()
         round_facts = _fact_hits(facts, round_coverage) if fact_mapped else set()
         title_rounds.append((title_hits, unknown_title, title_matches))
         fact_rounds.append((round_facts | (covered_facts - previous_facts), unknown_fact, fact_matches))
+        retrieval_rounds.append({
+            "returned_documents": len(search["document_ids"]),
+            "truncated_fact_ids": sorted(_fact_hits(facts, returned_coverage) - covered_facts)
+            if fact_mapped else None,
+        })
         previous_facts = covered_facts
 
     failure = "unmapped" if question else missing_status
-    return {"title": _level(title_ids, title_rounds, missing_status=failure),
-            "fact": _level(fact_ids, fact_rounds, missing_status=failure)}
+    fact_level = _level(fact_ids, fact_rounds, missing_status=failure)
+    for item, retrieval in zip(fact_level["rounds"], retrieval_rounds):
+        item.update(retrieval)
+    return {"title": _level(title_ids, title_rounds, missing_status=failure), "fact": fact_level}
 
 
 def evidence_observations(manifest, rows, mapping=None):
@@ -134,7 +146,8 @@ def evidence_observations(manifest, rows, mapping=None):
     if index is None and manifest["kind"] == "simulated" and manifest.get("evidence_mapping_version") != SCHEMA_VERSION:
         return None
     missing = "not_audited" if index is not None else "mapping_unavailable"
-    return [assess_trajectory(row, (index or {}).get(row["uid"]), missing_status=missing) for row in rows]
+    return [assess_trajectory(row, (index or {}).get(row["uid"]) if row["data_source"] == "hotpotqa" else None,
+                              missing_status=missing) for row in rows]
 
 
 def status_counts(observations, level):

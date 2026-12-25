@@ -255,6 +255,14 @@ class IGContextTests(unittest.TestCase):
         contexts = list(turn_contexts(row, "Question?", tokenizer, pool, errors, 3))
         self.assertEqual(contexts[0], (None, "invalid_query_span"))
 
+    def test_sampler_namespaces_question_ids(self):
+        real = _observation("q", 0, 0, "same")
+        donor = Observation(("another-dataset", "q", 0, 0), (), "diff", 4)
+        selected, count = sample_counterfactuals(
+            real, {item.source: item for item in (real, donor)}, 1, seed=3, length_ratio=0, length_slack=0,
+        )
+        self.assertEqual((selected, count), ([donor], 1))
+
 
 class IGEvaluationTests(unittest.TestCase):
     def setUp(self):
