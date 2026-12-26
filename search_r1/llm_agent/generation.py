@@ -1,3 +1,4 @@
+import numpy as np
 import torch
 from collections import defaultdict
 import os
@@ -221,11 +222,23 @@ class LLMGenerationManager:
         padded_output.batch = trimmed_batch
         return padded_output
 
-    def run_llm_loop(self, gen_batch, initial_input_ids: torch.Tensor, *, track_search_actions: bool = False):
-        """Run main LLM generation loop."""
+    def run_llm_loop(self, gen_batch, initial_input_ids: torch.Tensor, *,
+                     track_search_actions: bool = False, track_search_metadata: bool = False):
+        """Optionally attach row-aligned search metadata to the rollout.
+
+        The position in each row's metadata list is the zero-based search step.
+        Documents are the raw hits. Observation IDs are the tokens kept in the
+        next rollout input after its observation and rolling-context limits.
+        """
 
         original_left_side = {'input_ids': initial_input_ids[:, -self.config.max_start_length:]}
         original_right_side = {'responses': initial_input_ids[:, []], 'responses_with_info_mask': initial_input_ids[:, []]}
+        search_metadata = None
+        if track_search_metadata:
+            search_metadata = np.empty(len(gen_batch), dtype=object)
+            for row in range(len(gen_batch)):
+                search_metadata[row] = []
+            track_search_actions = True
         if track_search_actions:
             if not getattr(self.tokenizer, 'is_fast', False):
                 raise ValueError('Search action tracking requires a fast tokenizer with offset mappings')
@@ -274,9 +287,13 @@ class LLMGenerationManager:
             # Execute in environment and process observations
             query_steps = None
             if track_search_actions:
-                next_obs, dones, valid_action, is_search, matches = self.execute_predictions(
-                    responses_str, self.tokenizer.pad_token, active_mask, return_matches=True,
+                execution = self.execute_predictions(
+                    responses_str, self.tokenizer.pad_token, active_mask,
+                    return_matches=True, return_search_documents=track_search_metadata,
                 )
+                next_obs, dones, valid_action, is_search, matches = execution[:5]
+                if track_search_metadata:
+                    documents = execution[5]
                 full_offsets = offsets.new_zeros((*responses_ids.shape, 2))
                 full_offsets[active_mask] = offsets
                 query_steps = align_executed_searches(
@@ -303,6 +320,18 @@ class LLMGenerationManager:
                 responses_ids,
                 next_obs_ids
             )
+            if track_search_metadata:
+                # Observations are appended last, then the rolling state keeps its suffix.
+                rolling_width = rollings.batch['input_ids'].shape[1]
+                for row, executed in enumerate(is_search):
+                    if executed:
+                        observation_ids = next_obs_ids[row]
+                        visible_ids = observation_ids[observation_ids != self.tokenizer.pad_token_id]
+                        search_metadata[row].append({
+                            'query': matches[row].group(2).strip(),
+                            'documents': documents[row],
+                            'observation_token_ids': visible_ids[-rolling_width:].tolist(),
+                        })
             original_right_side = self._update_right_side(
                 original_right_side,
                 responses_ids,
@@ -351,11 +380,11 @@ class LLMGenerationManager:
         
         print("ACTIVE_TRAJ_NUM:", active_num_list)
         
-        return self._compose_final_output(original_left_side, original_right_side, meta_info)
+        return self._compose_final_output(original_left_side, original_right_side, meta_info, search_metadata)
 
     def _compose_final_output(self, left_side: Dict,
                             right_side: Dict,
-                            meta_info: Dict) -> Tuple[Dict, Dict]:
+                            meta_info: Dict, search_metadata=None) -> DataProto:
         """Compose final generation output."""
         final_output = right_side.copy()
         if 'search_step_ids' in right_side:
@@ -382,13 +411,14 @@ class LLMGenerationManager:
             final_output['attention_mask']
         )
         
-        final_output = DataProto.from_dict(final_output)
+        non_tensors = {'search_metadata': search_metadata} if search_metadata is not None else None
+        final_output = DataProto.from_dict(final_output, non_tensors=non_tensors)
         final_output.meta_info.update(meta_info)
         
         return final_output
 
     def execute_predictions(self, predictions: List[str], pad_token: str, active_mask=None, do_search=True,
-                            *, return_matches: bool = False):
+                            *, return_matches: bool = False, return_search_documents: bool = False):
         """
         Execute predictions across multiple environments.
         NOTE: the function is the actual `step` function in the environment
@@ -409,11 +439,14 @@ class LLMGenerationManager:
         next_obs, dones, valid_action, is_search = [], [], [], []
         
         search_queries = [content for action, content in zip(cur_actions, contents) if action == 'search']
-        if do_search:
+        if return_search_documents and do_search:
+            search_results, retrieved_documents = self.batch_search(search_queries, return_documents=True)
+        elif do_search:
             search_results = self.batch_search(search_queries)
-            assert len(search_results) == sum([1 for action in cur_actions if action == 'search'])
         else:
-            search_results = [''] * sum([1 for action in cur_actions if action == 'search'])
+            search_results = [''] * len(search_queries)
+        assert len(search_results) == len(search_queries)
+        documents = [None] * len(predictions) if return_search_documents else None
 
         for i, (action, active) in enumerate(zip(cur_actions, active_mask)):
             
@@ -429,6 +462,8 @@ class LLMGenerationManager:
                     valid_action.append(1)
                     is_search.append(0)
                 elif action == 'search':
+                    if return_search_documents and do_search:
+                        documents[i] = retrieved_documents.pop(0)
                     next_obs.append(f'\n\n<information>{search_results.pop(0).strip()}</information>\n\n')
                     dones.append(0)
                     valid_action.append(1)
@@ -443,12 +478,15 @@ If I want to give the final answer, I should put the answer between <answer> and
             
         assert len(search_results) == 0
             
+        output = (next_obs, dones, valid_action, is_search)
         if return_matches:
             executed_matches = [
                 match if do_search and searched else None for match, searched in zip(matches, is_search)
             ]
-            return next_obs, dones, valid_action, is_search, executed_matches
-        return next_obs, dones, valid_action, is_search
+            output += (executed_matches,)
+        if return_search_documents:
+            output += (documents,)
+        return output
 
     def postprocess_predictions(self, predictions: List[Any], *, return_matches: bool = False):
         """
@@ -485,7 +523,7 @@ If I want to give the final answer, I should put the answer between <answer> and
             return actions, contents, matches
         return actions, contents
 
-    def batch_search(self, queries: List[str] = None) -> str:
+    def batch_search(self, queries: List[str] = None, *, return_documents: bool = False):
         """
         Batchified search for queries.
         Args:
@@ -495,7 +533,22 @@ If I want to give the final answer, I should put the answer between <answer> and
         """
         results = self._batch_search(queries)['result']
         
-        return [self._passages2string(result) for result in results]
+        observations = [self._passages2string(result) for result in results]
+        if not return_documents:
+            return observations
+
+        from stable_search.evidence_mapping import valid_id
+
+        documents = []
+        for result in results:
+            row = []
+            for hit in result:
+                doc = hit['document']
+                if not valid_id(doc.get('id')):
+                    raise ValueError('Search metadata tracking requires a valid document ID for every hit')
+                row.append({'id': doc['id'], 'contents': doc['contents'], 'title': doc.get('title')})
+            documents.append(row)
+        return observations, documents
 
     def _batch_search(self, queries):
         

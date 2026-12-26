@@ -103,4 +103,4 @@ CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests -t . -v
 
 本轮首次执行：**55 项全部通过，退出码 0，0.496s**（L03 27 项 + L04 28 项）。L04 测试覆盖手算、标准差/固定数量误实现识别、四策略、50 组 rho/seed 随机对照子用例、40 次策略/排列组合、并列顺序、极小/极大奖励缩放、边界舍入、全零/空 Batch、单成员、不等长组、缺字段及异常奖励、私有 RNG 与输入保留。未导入 verl/ray/vllm/transformers/search_r1。
 
-这只是独立模块与 CPU 验收，不是 RAGEN 完整训练复现或性能提升证据。后续 Evidence 组合必须在筛选前识别可恢复组，本模块没有提前实现该逻辑。运行事实和版本管理记录见 [EXPERIMENTS.md](../EXPERIMENTS.md)。
+这只是独立模块与 CPU 验收，不是 RAGEN 完整训练复现或性能提升证据。后续 Evidence 组合必须在筛选前识别可恢复组，本模块没有提前实现该逻辑。运行事实和版本管理记录见 [历史工程验收](PROGRESS.md#历史工程验收)。

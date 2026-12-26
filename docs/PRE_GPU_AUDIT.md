@@ -13,7 +13,7 @@
 | `78d963a`、`19c9fb2` | 台账整合、D01 离线采集与诊断 |
 | `bae6509`、`6f99a27`、`2f0b16a`、`faa9c91` | Query 对齐、Gold credit、Gold reward、独立筛选 |
 
-已核对[当前研究路线](../project_docs/PROJECT.md)、[计划](../project_docs/PROJECT_PLAN.md)、[历史验收与命令](../project_docs/EXPERIMENTS.md)、[架构](../project_docs/reference/architecture.md)和[交接](../project_docs/HANDOFF.md)。计划明确把 L05.4/L05.5 训练接入放在真实 D01/D02 诊断之后。缺失在线配置和算法入口属于待交付工作。审计产生的代码、测试和文档均为本地未暂存变更，未提交、未推送。已忽略的 `guides/`、`runs/` 与个人文件保留。
+已核对[当前研究路线](research/RESEARCH_REPORT.md)、[计划](../project_docs/PROJECT_PLAN.md)、[历史验收与命令](../project_docs/reference/PROGRESS.md#历史工程验收)、[架构](../project_docs/reference/architecture.md)和[交接](../project_docs/HANDOFF.md)。计划明确把 L05.4/L05.5 训练接入放在真实 D01/D02 诊断之后。缺失在线配置和算法入口属于待交付工作。审计产生的代码、测试和文档均为本地未暂存变更，未提交、未推送。已忽略的 `guides/`、`runs/` 与个人文件保留。
 
 ## 2. Wikipedia 与 HotpotQA
 

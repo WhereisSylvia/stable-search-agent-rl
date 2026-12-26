@@ -745,6 +745,7 @@ class RayPPOTrainer(object):
                             final_gen_batch_output = generation_manager.run_llm_loop(
                                 gen_batch=gen_batch,
                                 initial_input_ids=first_input_ids,
+                                track_search_metadata=self.config.algorithm.get('track_search_metadata', False),
                             )
 
                         prompt_width = final_gen_batch_output.batch['prompts'].shape[-1]

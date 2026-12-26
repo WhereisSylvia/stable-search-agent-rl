@@ -1,12 +1,12 @@
 # G00 单卡 GPU Baseline 部署手册
 
-**G00 交付范围为 CPU 侧准备。** 当前分支 `stable-search` 的审计基线是 `660d818197694894d4997fba7cf2481a4ae9c829`，与本地保存的 `origin/stable-search` 引用一致。审计修复及 G00 增量均在工作区，待审阅后才能从云端拉取。整体 [PRE_GPU_AUDIT](PRE_GPU_AUDIT.md) 仍为 **NOT READY**。单卡 Baseline 有明确的执行路径，GPU 启动与更新尚未实测。训练保持全参数 Qwen2.5-3B-Instruct。
+**G00 交付范围为 CPU 侧准备。** 历史审计基线为 `660d818197694894d4997fba7cf2481a4ae9c829`。审计修复及 G00 增量已收入 `9ef4e30`，云端核对方法见第 3 节。整体 [PRE_GPU_AUDIT](PRE_GPU_AUDIT.md) 仍为 **NOT READY**。单卡 Baseline 有明确的执行路径，GPU 启动与更新尚未实测。训练保持全参数 Qwen2.5-3B-Instruct。
 
-执行顺序为批准提交 → 核定实例报价、内存与数据盘 → 在无 GPU 计费时段准备依赖和素材 → 启用 80GB 单卡并执行预检 → 启动小库 CPU 服务 → 验收 G01/G02 → 执行一次 G03 并验证权重 → 保存产物并关机。全库切换、G04 和 G05 都安排在前置验收通过后。
+执行顺序为批准提交 → 低价 Ampere 配置环境及可选无卡准备 → 保存私有系统盘镜像并单独迁移素材 → 启用 80GB 单卡并执行预检 → 启动小库 CPU 服务 → 验收 G01/G02 → 执行一次 G03 并验证权重 → 保存产物并关机。全库切换、G04 和 G05 都安排在前置验收通过后。
 
-## 1. 审阅范围与提交
+## 1. G00 历史审阅与提交
 
-起始暂存区为空。复核了 Source UID、末段 Actor EM、评估 split、首轮 Prompt、截断、GRPO/空掩码、模式守卫、种子和离线指标。G00 增量补齐 3B 的 8×4 采集入口、全 CPU 检索、批内 Observation 前缀裁剪、Trainer 精确步数和更新显存/步数指标。新增回归使用合成文本和模拟 Worker/索引。等候用户确认，建议单次提交信息 `fix: harden audited GRPO baseline and prepare single-GPU deployment`。
+起始暂存区为空。复核了 Source UID、末段 Actor EM、评估 split、首轮 Prompt、截断、GRPO/空掩码、模式守卫、种子和离线指标。G00 增量补齐 3B 的 8×4 采集入口、全 CPU 检索、批内 Observation 前缀裁剪、Trainer 精确步数和更新显存/步数指标。新增回归使用合成文本和模拟 Worker/索引。提交为 `9ef4e30 fix: harden audited GRPO baseline and prepare single-GPU deployment`。
 
 待审阅文件清单
 
@@ -29,40 +29,145 @@
 - 估算按约 3.09B 参数。Actor FP32 主权重约 11.5 GiB，梯度约 11.5 GiB，FP32 AdamW 两个动量合计约 23 GiB。BF16 计算副本、Reference 或 vLLM 权重各约 5.8 GiB。Actor 更新活跃期仅基础权重、梯度和动量约 46 GiB。再计 BF16 缓冲、完整词表 logits、激活、AdamW foreach 暂存及碎片，暂按 **55–76 GiB** 规划，峰值可能超出 80 GB。vLLM `gpu_memory_utilization=0.30` 是其缓存规划参数，并非全进程显存上限。Checkpoint 由 FP32 Actor 导出，按约 12.4 GB/份预留。
 - 首轮采用 Reference 参数卸载、gradient checkpointing、每次一个 microbatch 样本、vLLM eager 和释放缓存；Actor 参数、梯度和 optimizer offload 保持关闭。仓库的手动 Actor/optimizer offload 在更新前重新搬回 GPU，能降低阶段间占用，更新峰值仍需实测。若更新期 OOM，先降低响应/观察预算并重新核验完整训练配置及数据流。若生成期 OOM，记录 vLLM 初始化或 KV 预算失败，分别调小上下文和并发。整条路径保留 FP32 主权重、全参数和原模型。单卡方案在降低预算后仍 OOM 时判定该环境不可行。
 
-## 3. 租卡前置与环境安装
+## 3. B01 实例选型、SSH 与后续安装
 
-AutoDL 选择按量、单张 A800/A100 80GB。优先选择官方 **PyTorch 2.1.0 / Python 3.10 / CUDA 12.1** 基础镜像作为宿主，并在独立 `g00` 环境中安装项目实际版本。镜像中预装的 2.1 不用于本项目。相同镜像不可用时可用 Miniconda + 支持 CUDA 12.1 的驱动。小路线建议 8 vCPU、64 GiB RAM、至少 85 GB 可用数据盘。完整索引另见第 5 节。准备依赖与素材尽量在无 GPU 计费环境完成。AutoDL 无卡模式文档为 0.5 核/2 GB，适合下载，不适合全库加载和 raw JSON 大内存预处理。[镜像说明](https://www.autodl.com/docs/base_config/) [省钱说明](https://www.autodl.com/docs/save_money/)
+### 3.1 创建前核对
 
-在用户确认提交并同步后，用已授权的 GitHub 登录克隆私有分支，从仓库根目录执行命令。若已有 checkout，核对远端及批准 SHA。模型、HF 缓存、数据、日志和 checkpoints 均放持久数据盘，例如 `/root/autodl-tmp`。安装时先核验同名环境是否已满足版本，满足则复用。以下只在获准的云端执行。
+| 项目 | 下单前核对 |
+| --- | --- |
+| 准备实例 | 普通按量容器，1 张 RTX 3090 24GB，优先选与目标 80GB 同地区的主机。建议 8 vCPU、32 GiB RAM，供大型 wheel 解包、CPU 数据处理及小库准备。常规小库素材和安装缓存先用默认数据盘，核对剩余空间后再决定是否扩容。 |
+| 目标实例 | 普通按量容器，1 张完整 A800 80GB 或 A100 80GB，建议至少 8 vCPU、64 GiB RAM，供 CPU 检索、Reference 参数卸载、Ray 和 checkpoint 导出。 |
+| 镜像 | 官方 **PyTorch → 2.1.0 → Python 3.10（Ubuntu 22.04）→ CUDA 12.1**。以创建页实际组合为准，这是镜像底座。若缺货，选 Ubuntu 22.04 x86_64 的 Miniconda 基础镜像及支持 CUDA 12.x 的宿主驱动，项目依赖仍按同一锁文件安装。 |
+| 目标数据盘 | 小库路线预留至少 **85 GB 可用空间**，创建时建议选 100 GB 档并确认挂载到 `/root/autodl-tmp`。按模型、数据、中间文件和约 12.4 GB/份的导出权重规划，迁移体积较大时按实测上调。完整 Wiki-18 自建检索建议独立 CPU 主机，且 ≥128 GiB RAM、200–250 GB 可用盘，见第 5 节。 |
+| 费用 | 记录两张卡的创建页报价、无卡时数、两块扩容盘费用、镜像及共享存储费用，按第 7 节从同一 ¥100 预算扣除。以控制台确认实时报价和库存。优先在无卡或低价实例完成安装和数据准备，按第 3.5 节安排迁移，缩短 80GB 开机时间。 |
+
+[AutoDL 镜像](https://www.autodl.com/docs/base_config/) · [单卡资源分配](https://www.autodl.com/docs/env/) · [公开卡价](https://www.autodl.com/) · [计费规则](https://www.autodl.com/docs/price/)
+
+小库单卡配置使用全参数 Qwen2.5-3B-Instruct、GRPO、每次一个 microbatch 样本和 Reference 卸载。单 rank FSDP 走 NO_SHARD，估算更新峰值 **55–76 GiB**，80GB 有机会运行，vLLM 权重同步、初始化及 CUDA 临时缓冲仍可能 OOM。若两款 80GB Ampere 卡均无库存，可比较 **H800 80GB**，或控制台有货时比较 **H100 80GB**。两者是 Hopper，GPU 预检中的 `(8, 0)` 是 Ampere 专用判据。另行获准后要按 `(9, 0)` 核验并实测旧 vLLM、xFormers、FlashAttention 和 NCCL，费用也需重新计算。A100/A800 40GB、L40/L40S 48GB 和 24/32GB 消费卡低于当前显存估算，适合 SSH/部署练习，维持相同训练条件时应等 80GB 卡。[NVIDIA GPU 计算能力](https://developer.nvidia.com/cuda-gpus)
+
+### 3.2 控制台和 VS Code 操作
+
+1. 登录 AutoDL → **算力市场／租用实例** → **按量计费** → 选同地区有目标卡的机房 → 选 RTX 3090 **1 卡** → 选第 3.1 节官方基础镜像与数据盘。在订单页核对规格与价格，确认后才点创建。实例创建后通常会自动开机并开始计费。创建 80GB 目标实例时改选私有镜像，见第 3.5 节。[快速开始](https://www.autodl.com/docs/quick_start/)
+2. 实例运行后，在 **控制台 → 容器实例 → SSH** 复制形如 `ssh -p PORT USER@HOST` 的登录指令。`USER` 常为 `root`，以控制台为准。只需提供这条指令即可开始配置。密码只在本地 SSH 提示中输入，或使用 AutoDL 登记的公钥认证。首次连接先核对 SSH 主机指纹。[AutoDL SSH](https://www.autodl.com/docs/ssh/)
+3. 在本机 Windows 版 VS Code 安装或启用 Microsoft 的 **Remote - SSH**。`Ctrl+Shift+P` → `Remote-SSH: Add New SSH Host...` → 粘贴实际登录指令 → 选 Windows 用户的 `%USERPROFILE%\.ssh\config`。把生成的 `Host` 改成 `autodl-search-r1-b01`，保留真实的 `HostName`、`User` 和 `Port`。当前工作区终端在 WSL，WSL 的 `~/.ssh/config` 与 Windows 的文件各自独立。用 VS Code 的 `Remote-SSH: Open SSH Configuration File...` 核对它实际使用的文件，保留已有 SSH 条目。[AutoDL VS Code 指南](https://www.autodl.com/docs/vscode) · [Microsoft Remote SSH](https://code.visualstudio.com/docs/remote/ssh)
+4. 在 Windows PowerShell 先运行 `ssh -o ConnectTimeout=10 autodl-search-r1-b01 "hostname; id -un"`。成功后在 VS Code 选择 `Remote-SSH: Connect to Host...` → `autodl-search-r1-b01` → `Linux`。核对左下角的 SSH 主机名，在 VS Code 远程终端用下方命令验收。首次连接可能需要部署 VS Code Server。当前 VS Code Server 要求 Linux kernel ≥4.18、glibc ≥2.28 和 libstdc++ 的 `GLIBCXX_3.4.25` 或更新符号，旧 Ubuntu 18.04 镜像可能出现 SSH 成功但 VS Code 失败。[Microsoft Linux 要求](https://code.visualstudio.com/docs/remote/linux)
+
+手工配置时，用控制台的实际值替换模板中的示例主机、用户名及端口。目标卡实例使用新别名 `autodl-search-r1-b01-80gb`，分别保留两个实例的 SSH 条目。
+
+```sshconfig
+Host autodl-search-r1-b01
+    HostName instance.example.invalid
+    User root
+    Port 12345
+```
+
+SSH 成功后，在**远程**终端运行下列只读检查。`nproc` 和 `free` 可能显示与租用配额不同的值，遇到这种情况用控制台和 cgroup 限额交叉核对。`nvidia-smi` 输出中的 CUDA 版本是驱动支持的上限，项目的 CUDA runtime 在环境安装后用 `torch.version.cuda` 核验。[NVIDIA CUDA 兼容性](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)
+
+```bash
+hostname
+id -un
+cat /etc/os-release
+uname -mr
+getconf GNU_LIBC_VERSION
+nvidia-smi -L
+nvidia-smi --query-gpu=index,name,memory.total,driver_version,compute_cap,mig.mode.current --format=csv
+nvidia-smi
+nproc
+lscpu
+free -h
+cat /proc/self/cgroup
+for limit in /sys/fs/cgroup/{cpu.max,memory.max,cpu/cpu.cfs_quota_us,cpu/cpu.cfs_period_us,memory/memory.limit_in_bytes}; do
+  if [[ -r "$limit" ]]; then
+    printf '%s: ' "$limit"
+    cat "$limit"
+  fi
+done
+df -hT / /root/autodl-tmp /dev/shm
+findmnt -T /root/autodl-tmp
+```
+
+B01 需分别记录准备机和目标机报价及规格，确认两台实例的 VS Code 远程终端和挂载可用。GPU 型号、显存、驱动、正常 CPU/RAM 配额在对应 GPU 开机模式验收。无卡模式的 `nvidia-smi` 失败符合预期。
+
+2026-12-25 用户从目标机 SSH 终端实测 Ubuntu 22.04.3、单张 A800-SXM4-80GB（81920 MiB，MIG 关闭）、驱动 580.126.09、`nproc=18`、`/dev/shm=60G`、系统盘可用约 30G，`/root/autodl-tmp` 已挂载且可用约 50G。`free` 所示 1.0 TiB 尚未由 cgroup 或控制台确认是实例配额。控制台显示可扩容 0GB，按第 3.6 节执行现有两盘方案。VS Code、实例 RAM 配额、固定环境与 GPU 算子待验收。
+
+### 3.3 固定依赖与 GPU 架构
+
+RTX 3090 为 `sm_86`，A800/A100 为 `sm_80`。NVIDIA 在同一主版本内支持低 minor 的 cubin 向高 minor 运行，`sm_80` 可覆盖 `sm_86`，只有 `sm_86` cubin 或 `compute_86` PTX 的产物不能反向供 `sm_80` 使用。[NVIDIA 计算能力](https://developer.nvidia.com/cuda/gpus) · [A800 规格](https://lenovopress.lenovo.com/lp1813-thinksystem-nvidia-a800-pcie-gpu) · [Ampere 二进制兼容性](https://docs.nvidia.com/cuda/ampere-compatibility-guide/)
+
+| 组件 | 迁移依据与验证 |
+| --- | --- |
+| Torch `2.4.0+cu121` | 本机 wheel 的编译列表同时包含 `sm_80`、`sm_86`，C++ ABI 为 `False`。两端固定使用官方 cu121 pip wheel，并用 `torch.version.cuda == "12.1"` 检查。 |
+| vLLM `0.6.3` / xFormers `0.0.27.post2` | vLLM 该版本默认 Linux CUDA 12.1 wheel，要求 Torch 2.4.0，覆盖两卡的计算能力。本机 xFormers wheel 自报 `8.0+PTX`，且编译 Torch 为 `2.4.0+cu121`。Baseline rollout 选 XFORMERS。两卡各自实测 `vllm._C` 算子和 xFormers attention。 |
+| FlashAttention `2.6.3` | 锁定 Linux x86_64、CPython 3.10、`cu123torch2.4cxx11abiFALSE` 且带 SHA256 的预编译 wheel。上游 2.6.3 的 Ampere 构建显式生成 `sm_80`，上游列出 A100 和 RTX 3090。已核对本机安装来源记录的 SHA256 与锁文件一致，无卡隐藏 GPU 时可导入。`cu123` 标签与 Torch 的 cu121 并存，仍需在两卡运行 BF16 前向和反向确认链接与内核。 |
+| 源码扩展与 JIT | 首选预编译 wheel。若另行批准从源码构建，使用与锁定 Torch/ABI 相符的 CUDA toolkit、nvcc、编译器和足够的 RAM，并限并行。采用 PyTorch 扩展默认编译规则的项目显式设 `TORCH_CUDA_ARCH_LIST="8.0;8.6"`。FlashAttention 2.6.3 等传入自身 `-gencode` 的项目由其构建脚本决定目标，分别核对编译日志，必要时用 `cuobjdump --list-elf` 和 `--list-ptx` 检查产物。每张卡独立生成 Triton、Torch 扩展和 CUDA JIT 缓存。 |
+
+两端优先选宿主驱动原生支持 CUDA 12.3 或更高（例如 Linux `545.23.06` 或更新）。较旧的 CUDA 12.x 驱动可能有小版本兼容，但 PTX JIT 等仍可能失败。驱动由 AutoDL 主机提供，镜像复用后重新核对。遇到 `undefined symbol`、`no kernel image` 或驱动报错，先查 ABI、架构、驱动和加载到的 CUDA 库，再按固定版本重验。[PyTorch cu121](https://pytorch.org/get-started/previous-versions/#v240) · [vLLM 安装说明](https://docs.vllm.ai/en/v0.6.3/getting_started/installation.html) · [vLLM 固定依赖](https://raw.githubusercontent.com/vllm-project/vllm/v0.6.3/requirements-cuda.txt) · [FlashAttention 2.6.3 构建](https://github.com/Dao-AILab/flash-attention/blob/v2.6.3/setup.py) · [CUDA 12.3 驱动](https://docs.nvidia.com/cuda/archive/12.3.0/cuda-toolkit-release-notes/index.html)
+
+### 3.4 目录布局与安装档期
+
+| 位置 | 内容与迁移方式 |
+| --- | --- |
+| 系统盘 `/opt/search-r1/g00`、`/opt/search-r1/repo` | Conda 环境与同一绝对路径的批准代码 checkout，随私有系统盘镜像保存。`pip install -e .` 指向 checkout，迁移后路径须一致。`findmnt -T` 和 `readlink -f` 核验两个目录均在系统盘。可在 `/opt/search-r1/` 保存经过检查的版本清单。 |
+| 数据盘 `$G00_ROOT=/root/autodl-tmp/search-r1-g00` | `models/` 存 Qwen/E5 快照；`data/` 存 raw、Parquet、语料和与其配对的 FAISS 索引；`hf/` 存可选的 Hugging Face 缓存；`logs/`、`runs/` 存校验、运行日志和 checkpoint；`conda-pkgs/`、`pip-cache/`、`cache/` 可按需复用或重建。素材与校验清单单独迁移。 |
+| 可选共享盘 `/root/autodl-fs` | 同地区做公共中转，训练前复制到目标本地数据盘。迁移模型时优先用包含实际权重的固定快照目录。若使用 HF 缓存中的相对链接，一起迁移 `snapshots` 与 `blobs`，并在目标检查链接可读。迁移资料前核查文件存储配额与费用。 |
+
+无卡模式公开配置为 **0.5 核、2 GB、¥0.10/h**。Python/pip、小型依赖、CPU FAISS、仓库 editable 安装和 `pip check` 不需要 GPU。Torch/torchvision、vLLM、xFormers、FlashAttention 和 CUDA runtime 的**预编译 wheel**也可下载及安装，资源瓶颈是依赖解析、解包和磁盘空间。无卡模式优先做已授权的顺序下载、轻量检查及复制准备，重型 wheel 解包或 Conda 求解卡住时转回 3090 或可用的较大内存 CPU 机器。GPU 驱动和 CUDA 内核验收需要真实 GPU。大型源码编译需要匹配工具链和较高 CPU/RAM，明确编译目标后可以在 CPU 上编译，运行验证留在真卡。HotpotQA raw JSON 解析与 E5/FAISS 小索引构建优先用 3090 实例的 CPU/RAM；全库按第 5 节的独立 CPU 规格准备。[AutoDL 无卡模式](https://www.autodl.com/docs/save_money/) · [实例磁盘布局](https://www.autodl.com/docs/env/) · [文件存储](https://www.autodl.com/docs/fs/)
+
+获准后先从已授权的私有 GitHub 分支克隆到 `/opt/search-r1/repo`，核对批准 SHA 和干净工作区。先验 G00 基线记录为 `9ef4e30996943db390ea0e3da5a38d22c7e85595`，本轮及其他本地改动须以最终批准 SHA 为准。已有合格环境可复用。以下命令从仓库根目录执行。避免把 Git/HF 凭据、私钥或带 token 的历史记录写入将保存的系统盘和将复制的数据目录。
 
 ```bash
 set -euo pipefail
 export G00_ROOT=/root/autodl-tmp/search-r1-g00
 export HF_HOME="$G00_ROOT/hf"
 export PIP_CACHE_DIR="$G00_ROOT/pip-cache"
+export CONDA_PKGS_DIRS="$G00_ROOT/conda-pkgs"
+findmnt -M /root/autodl-tmp
 mkdir -p "$G00_ROOT"/{models,data,runs,logs} "$HF_HOME"
-df -h "$G00_ROOT" /dev/shm
+df -h /opt/search-r1/repo "$G00_ROOT" /dev/shm
 free -h
 
-conda create -n g00 python=3.10.22 pip=24.3.1 -y
-conda activate g00
-python -m pip install --index-url https://download.pytorch.org/whl/cu121 \
+conda create --prefix /opt/search-r1/g00 --copy python=3.10.22 pip=24.3.1 -y
+conda activate /opt/search-r1/g00
+findmnt -T "$CONDA_PREFIX"
+python -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cu121 \
   torch==2.4.0 torchvision==0.19.0
-python -m pip install -r environment/searchr1-pip-freeze.txt
+python -m pip wheel --no-deps --no-build-isolation --no-binary=:all: \
+  --wheel-dir "$G00_ROOT/wheelhouse" antlr4-python3-runtime==4.9.3 pyairports==0.0.1
+python -m pip install --only-binary=:all: --find-links "$G00_ROOT/wheelhouse" \
+  -r environment/searchr1-pip-freeze.txt
 python -m pip install --no-deps --no-build-isolation -e .
 python -m pip install --no-deps --only-binary=:all: faiss-cpu==1.8.0.post1
 python -m pip check
 python -m pip freeze > "$G00_ROOT/logs/cloud-pip-freeze.txt"
 ```
 
-FlashAttention 用锁文件中的带 SHA256 的预编译 cp310 Linux wheel，标记 cu123、torch2.4、CXX11 ABI False。以实际 CUDA 扩展运行作为兼容性判据。禁止用升级 Torch、vLLM 或 veRL 替代 ABI 验证。使用较新驱动可减少二进制兼容风险。启动前确认 `uname -m` 为 `x86_64`，记录驱动和 CUDA 运行时而非只看 `nvcc --version`。若 Conda 解析、wheel 或 `pip check` 失败，停止租卡时钟，先从批准的版本修复环境。[PyTorch cu121 安装](https://pytorch.org/get-started/previous-versions/#v240) [vLLM 0.6.3 依赖](https://raw.githubusercontent.com/vllm-project/vllm/v0.6.3/requirements-cuda.txt) [FlashAttention v2.6.3](https://github.com/Dao-AILab/flash-attention/releases/tag/v2.6.3)
+`antlr4-python3-runtime==4.9.3` 和 `pyairports==0.0.1` 在 PyPI 仅发布源码包，经上述步骤构建同版本的纯 Python wheel。已有对应 wheel 可复用。其余依赖沿用 `--only-binary=:all:`，避免静默编译 CUDA 扩展。基线依赖继续按锁文件，包含 Ray 2.40.0、Transformers 4.46.3、TensorDict 0.5.0 与仓库内 veRL 0.1。[固定依赖](../environment/searchr1-pip-freeze.txt)
 
-获准启动 GPU 后先执行扩展与最小 Ray/FSDP 检查，建议 5 分钟封顶。完整 vLLM 权重同步待 G03。测试输出已存日志目录。
+### 3.5 控制台迁移与目标卡验收
+
+1. 在 RTX 3090 装好固定环境后，执行下方预检的 `prepare` 阶段。得到 BF16、FlashAttention、vLLM 和 xFormers 正常的记录后关机。若计划下载获准素材，可通过 **更多 → 无卡模式开机**，用第 4–5 节的路径准备。CPU 密集步骤可在关机前用准备机的正常配额完成。关机后 GPU 不保留，无卡模式同账号只支持同时运行一台。[无卡模式](https://www.autodl.com/docs/save_money/)
+2. 在准备机关机后选 **更多操作 → 保存镜像**，等待私有镜像状态就绪。记录镜像名、批准代码 SHA、环境版本和镜像容量。镜像包含系统盘上的环境与代码，素材另行迁移。确认系统盘上无待共享的登录凭据，镜像保持私有。[保存镜像](https://www.autodl.com/docs/save_image/) · [镜像计费](https://www.autodl.com/docs/price/#镜像计费)
+3. 优先在同地区按量创建 A800/A100 80GB 实例，镜像选择 **我的镜像／私有镜像**。在准备机的 **更多操作 → 跨实例拷贝数据** 中选目标实例并复制数据盘；或提前把需要的素材放到同地区文件存储，再复制到目标数据盘。若只能跨地区，仍可尝试私有镜像，数据盘按平台指引经 SCP 或已授权的网盘转移。创建前确认目标盘容量、覆盖行为、迁移时是否须开机及费用。若平台支持先关机再拷贝，优先选此方式；若须登录传输，按账号无卡限制安排两端，尽量让付费运行的一端是 3090。在目标准备好前保留源数据盘。[同地区迁移](https://autodl.com/docs/migrate_instance_2/) · [跨地区迁移](https://www.autodl.com/docs/migrate_instance/) · [文件存储](https://www.autodl.com/docs/fs/)
+4. 获取新的 SSH 指令和主机指纹，按第 3.2 节连接。核对 CUDA 驱动、整卡显存、CPU/RAM 配额、实际磁盘挂载及 `/dev/shm`。核对批准 SHA、`CONDA_PREFIX`、`python -m pip check` 和准备机版本清单。用源盘生成的 SHA256 清单校验模型 shard、tokenizer、问答、Parquet、索引与对应语料，检查 HF 缓存链接可读，复用现有素材。校验失败时优先从源盘补拷所缺文件。通过后用 `target` 阶段执行下方 GPU 预检。B01 至此关机并核对费用，正式运行另行授权。完整 vLLM 权重同步留到 G03。
+
+两台主机分别进入同一工作目录和 Conda 路径。准备机保留 `B01_STAGE=prepare`，目标机改为 `B01_STAGE=target`。每次 GPU 检查建议封顶 5 分钟，保存各自结果。
 
 ```bash
-nvidia-smi | tee "$G00_ROOT/logs/nvidia-smi.txt"
-timeout 5m python -B - <<'PY' | tee "$G00_ROOT/logs/gpu-preflight.log"
-import importlib.metadata as meta, tempfile
+set -euo pipefail
+cd /opt/search-r1/repo
+conda activate /opt/search-r1/g00
+export G00_ROOT=/root/autodl-tmp/search-r1-g00
+export B01_STAGE=prepare
+findmnt -M /root/autodl-tmp
+export TRITON_CACHE_DIR="$G00_ROOT/cache/$B01_STAGE/triton"
+export TORCH_EXTENSIONS_DIR="$G00_ROOT/cache/$B01_STAGE/torch-extensions"
+export CUDA_CACHE_PATH="$G00_ROOT/cache/$B01_STAGE/cuda"
+mkdir -p "$G00_ROOT/logs" "$TRITON_CACHE_DIR" "$TORCH_EXTENSIONS_DIR" "$CUDA_CACHE_PATH"
+nvidia-smi | tee "$G00_ROOT/logs/nvidia-smi-$B01_STAGE.txt"
+timeout 5m python -B - <<'PY' | tee "$G00_ROOT/logs/gpu-preflight-$B01_STAGE.log"
+import importlib.metadata as meta
+import os
+import tempfile
 from pathlib import Path
 
 import ray
@@ -71,6 +176,8 @@ import torch.distributed as dist
 import vllm._C
 from flash_attn import flash_attn_func
 from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
+from vllm import _custom_ops as vllm_ops
+from xformers.ops import memory_efficient_attention
 from verl.third_party.vllm import vllm_version
 
 expected = {"ray": "2.40.0", "vllm": "0.6.3", "transformers": "4.46.3",
@@ -81,13 +188,28 @@ for package, version in expected.items():
     assert actual.split("+")[0] == version, (package, actual)
 assert torch.__version__ == "2.4.0+cu121" and torch.version.cuda == "12.1"
 assert torch.cuda.device_count() == 1 and torch.cuda.is_bf16_supported()
-assert torch.cuda.get_device_capability() == (8, 0)
-assert torch.cuda.get_device_properties(0).total_memory >= 70 * 2**30
+stage = os.environ["B01_STAGE"]
+properties = torch.cuda.get_device_properties(0)
+assert torch.cuda.get_device_capability() == {"prepare": (8, 6), "target": (8, 0)}[stage]
+if stage == "target":
+    assert "A800" in properties.name or "A100" in properties.name, properties
+    assert properties.total_memory >= 70 * 2**30, properties
 assert str(vllm_version) == "0.6.3"
-print(torch.cuda.get_device_properties(0), "NCCL", torch.cuda.nccl.version())
+print(properties, "NCCL", torch.cuda.nccl.version())
 q = torch.randn(1, 16, 4, 32, device="cuda", dtype=torch.bfloat16, requires_grad=True)
 flash_attn_func(q, q, q, causal=True).float().mean().backward()
 assert torch.isfinite(q.grad).all().item()
+with torch.no_grad():
+    attention = memory_efficient_attention(q, q, q)
+    assert torch.isfinite(attention).all().item()
+    inputs = torch.randn(4, 64, device="cuda", dtype=torch.bfloat16)
+    output = torch.empty_like(inputs[:, :32], memory_format=torch.contiguous_format)
+    vllm_ops.silu_and_mul(output, inputs)
+    gate, value = inputs.chunk(2, dim=-1)
+    torch.testing.assert_close(output, (torch.nn.functional.silu(gate.float()) * value.float()).bfloat16())
+print("FlashAttention, xFormers and vLLM GPU operators passed")
+if stage == "prepare":
+    raise SystemExit(0)
 with tempfile.TemporaryDirectory() as directory:
     dist.init_process_group("nccl", init_method=f"file://{Path(directory) / 'nccl'}", rank=0, world_size=1)
     model = FSDP(torch.nn.Linear(8, 8, device="cuda"), device_id=0)
@@ -104,6 +226,29 @@ print("Ray worker", ray.get(gpu_worker.remote(), timeout=45))
 ray.shutdown()
 PY
 ```
+
+### 3.6 现有 30G 系统盘 + 50G 数据盘核算
+
+此处 GiB 与 `df -h` 的 G 使用同一量级，实际开工用 `df -B1` 确认。以现有 G00 小库的 G01/G02 真实采集和 G03/G04 的 1、5、50 optimizer steps 解释 Level 1 Verification。保持现有题数、组大小、模型、参数更新和权重对照标准。若 Level 1 另要求完整 Wiki-18 或逐步导出 Trainer 原始轨迹，需先明确该验收口径。小语料诊断只反映部署链路及原有条件下的检索观测。
+
+| 项目 | 规划占用（GiB） | 放置及依据 |
+| --- | ---: | --- |
+| Conda 安装后的文件、代码 | 8–10.5 | 系统盘。本机已有 `searchr1` 环境实测约 7.4 GiB，云端为规划值。于安装前后测 `du -sh /opt/search-r1/{g00,repo}`。 |
+| Qwen2.5-3B-Instruct 单份、E5 单份 | 约 5.9 + 0.45 | 数据盘 `models/`。官方权重体积约 6.18 GB、439 MB。沿用同一模型快照供 G01/G02、训练、Reference 及评分读取，校验固定 revision、文件哈希及引用；下载/迁移只取所需权重格式并保留缓存链接目标。 |
+| HotpotQA raw、Parquet、映射及小检索库 | ≤0.8 | 数据盘。raw 来源约 535+44 MB，保留训练 128 行、验证 16 行；10 条语料和 30 KiB 量级的 FAISS 向量文件很小，E5 已在上一项计入。 |
+| Rollout 与诊断、日志 | 预算 1 | 数据盘。完整保留 G01 的 32 条、G02 的 512 条真实轨迹、manifest、映射及诊断，另保留训练日志、resolved config、GPU 采样、检索日志和参数对照。现有 G03/G04 脚本逐步记录指标，未导出逐步原始训练文本；G01/G02 按原入口保存完整真实采集。 |
+| 已安装后的缓存、临时工作空间 | 预算 4–6 | 数据盘。含按阶段的 GPU runtime 缓存、数据准备临时文件及必要安装缓存余量；未给第二份模型预留常驻空间。安装阶段单独预留 8–12 GiB 峰值供 Conda 包缓存、wheel 与解包，指定数据盘 `TMPDIR`，避免把解包峰值堆到系统盘。用完后按实际剩余空间判定能否进入下一阶段。 |
+| Actor 末步完整 Checkpoint | 每份预留 12，三份共 36 | 约 3.09B × 4 bytes，约 11.5 GiB/份，另计索引、tokenizer 和余量。只导出完整 FP32 Actor 模型及 tokenizer，Baseline 无 Critic，不含 optimizer 状态。 |
+
+原 85 GB 是多阶段并存的宽松预留。三个末步权重约 37.2 GB、模型和小库素材约 7.4 GB，其余约 40 GB 用于依赖缓存、安装与下载峰值、运行产物、重跑或中间文件及安全余量。其中后者是规划余量，未实测为固定用量。当前采用单一快照和分盘写入，下载源及采集规模均按原方案。
+
+`scripts/g00_baseline.sh` 把 `trainer.save_freq` 设为本次总步数，1、5、50 步分别只写一次末步权重。Trainer 仅在 `save_freq > 0` 且整除当前步时保存，`save_freq=-1` 会取消最后一步导出，因而无法满足现行权重可读与参数对照门槛。继续用末步保存，期间无额外完整权重。
+
+- **1、5 步**写入数据盘，保留两份末步权重。预计数据盘共约 36–39 GiB（含模型、诊断、缓存和两份权重），加 6 GiB 安全余量后仍在 50 GiB 内。
+- **50 步**在 5 步验收通过后，用系统盘的独立 `RUN_ROOT=/opt/search-r1/verification-runs` 直接写第三份权重，无需移动或删除旧数据。系统盘按环境与代码 10.5 GiB、末步权重及少量日志约 12.5 GiB、6 GiB 余量核算，总计约 29 GiB。模型和训练输入仍使用数据盘绝对路径。复制第三阶段的小日志到数据盘即可，完整权重保留在系统盘。镜像保存前留意系统盘也会包含这份权重。
+- 每阶段开跑前按实际占用复核，两盘均保留至少 **6 GiB**。写入末步权重的分区，开跑前至少有 **19 GiB** 可用，用于 12 GiB 权重、约 1 GiB 写盘与日志余量和 6 GiB 安全余量。以实测的 G03 权重大小更新后续预留。三份都留数据盘的保守预算约需 54–57 GiB，50G 不做这个安排。若安装后系统盘不足 19 GiB，可先获得授权再把其中一份新 checkpoint 直接写至已有、具备足够额度的持久存储。若没有这样的空间，停止后续完整权重验收并报告差额。
+
+安装时先核实盘状态、已有环境与仓库 SHA，复用已有内容。可对本次安装设 `TMPDIR="$G00_ROOT/install-tmp"` 并在 `mkdir -p` 创建目录后导出路径。大 wheel 使用现有锁定版本，安装结束后 `pip check` 并记录两盘剩余空间。本轮独立 SSH 检查通过主机校验后返回 `Permission denied (publickey,password)`，硬件取前述用户终端实测。环境盘点与安装待本机公钥获得实例授权或取得可用的已认证终端。当前磁盘结论只确认部署规划，50 步仍受显存、吞吐、验收和费用上限约束。
 
 ## 4. 素材、复用与 CPU 数据准备
 
@@ -295,7 +440,7 @@ echo "$!" > "$G00_ROOT/logs/retriever-full.pid"
 
 服务启动后核验 `d=768, ntotal=21,015,324`、inner product、同版索引与语料行号及至少 10 个实际 query 的正文抽查。进程加载索引超过 30 分钟或内存不足时停止。跨主机服务用已授权的内网/SSH 转发，启动参数保持 loopback，避免暴露端点。HNSW CPU 需使用对应发布分片按 `part_aa part_ab` 合并，更新整个资源标识。[上游索引用法](retriever.md)
 
-可选完整 Flat GPU 检索使用独立 GPU 服务实例和隔离环境，在该环境安装 `faiss-gpu=1.8.0`（`conda install -c pytorch -c nvidia faiss-gpu=1.8.0`），确认 `hasattr(faiss,"index_cpu_to_all_gpus")` 后给服务添加 `--faiss_gpu --encoder_device cuda`，并去掉隐藏 CUDA 的环境设置。可按仓库 [Retriever 环境](../README.md#retriever-environment-optional) 建立隔离环境，Torch 与 Python 版本仍遵循本手册。FP16 Flat 向量约 30.1 GiB VRAM，另计 CUDA workspace、E5、加载瞬时峰值及 ≥60 GiB CPU 索引副本。CPU HNSW 图走 CPU 搜索，服务可独立选择 E5 的设备。完整 GPU FAISS 与 3B 全参训练共享这张 80 GB 卡不纳入 G03，且第二张付费 GPU 需另做预算决策。
+可选完整 Flat GPU 检索使用独立 GPU 服务实例和隔离环境，在该环境安装 `faiss-gpu=1.8.0`（`conda install -c pytorch -c nvidia faiss-gpu=1.8.0`），确认 `hasattr(faiss,"index_cpu_to_all_gpus")` 后给服务添加 `--faiss_gpu --encoder_device cuda`，并去掉隐藏 CUDA 的环境设置。隔离环境的 Torch 与 Python 版本遵循本手册。可在 `git show 9ef4e30:README.md` 的 Retriever environment 小节查阅上游安装示例。FP16 Flat 向量约 30.1 GiB VRAM，另计 CUDA workspace、E5、加载瞬时峰值及 ≥60 GiB CPU 索引副本。CPU HNSW 图走 CPU 搜索，服务可独立选择 E5 的设备。完整 GPU FAISS 与 3B 全参训练共享这张 80 GB 卡不纳入 G03，且第二张付费 GPU 需另做预算决策。
 
 ## 6. G01–G05 启动顺序和门槛
 
@@ -419,7 +564,7 @@ CUDA_VISIBLE_DEVICES='' timeout 5m python -B -m stable_search.ig_evaluation anal
 
 ## 7. 费用和安全停止
 
-以 AutoDL 创建页实时报价 `P`（元/小时）记账，存储等附加额 `S`，预留至少 15 元。支付 GPU 时数上限 `(100−S−15)/P`，上限还要扣除已用时。档期举例 `P=6、S=10` 时可用 12.5 小时，**仅为情景算术，实际报价未核实**。开卡至 G03 的 GPU 时间上限为预检 5 + G01 15 + G02 60 + G03 25 ≈105 分钟，另预算 15 分钟人工检查，按该例约 12 元 GPU 费。完整可选 G04 35+90、G05 25 和停机核验 10 分钟后约 4.7 小时、约 28 元 GPU 费。购买实际数据盘、迁移、网络费和失败重跑从同一预算扣减。按平台实例开机时长计费，不以是否占用 GPU 计费。[AutoDL 计费与数据盘](https://www.autodl.com/docs/price/)
+以 AutoDL 创建页 80GB 实时报价 `P`（元/小时）记账。`B` 为 3090 和无卡开机费用，`S` 为镜像、两台机的扩容盘、共享存储、迁移和网络等附加费用，预留至少 15 元。80GB GPU 时数上限 `(100−B−S−15)/P`，上限还要扣除已用 80GB 时数。开卡至 G03 的 GPU 时间上限为预检 5 + G01 15 + G02 60 + G03 25 ≈105 分钟，另预算 15 分钟人工检查，按假设的 `P=6` 约 12 元 GPU 费。完整可选 G04 35+90、G05 25 和停机核验 10 分钟后约 4.7 小时、约 28 元 GPU 费。实际账单以控制台为准，按量以实例开机时长计费。对付费存储核对关机后的日费。[AutoDL 计费与数据盘](https://www.autodl.com/docs/price/)
 
 用于排班的单步未实测，先估 **20–120 秒/step**（4 条轨迹、小库 CPU 检索），另加进程/模型初始化 3–10 分钟与一次 checkpoint 写盘 1–5 分钟。20 步按 7–40 分钟计算；50 步按 17–100 分钟，较慢时无法满足 90 分钟 cap。用 G03/G04-short 的 `timing_s/step` 及 checkpoint 时间替换估计，确认剩余预算后再启动下一段。完整 Flat 的查询和首进程启动时间单独测量。
 

@@ -153,6 +153,7 @@ retriever:
 
 algorithm:
   mode: baseline
+  track_search_metadata: false
   gamma: 1.0
   lam: 1.0
   adv_estimator: gae

@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
@@ -20,6 +21,113 @@ from tests.stable_search.test_search_action_mask import make_fast_tokenizer, run
 
 
 class TrainingChecks:
+    def check_search_metadata_reaches_trainer_after_reorder(self):
+        from search_r1.llm_agent.generation import LLMGenerationManager
+        from verl import DataProto
+        from verl.trainer.main_ppo import RewardManager, validate_training_config
+        from verl.trainer.ppo.ray_trainer import RayPPOTrainer
+
+        tokenizer = make_fast_tokenizer()
+        config = OmegaConf.load("verl/trainer/config/ppo_trainer.yaml")
+        config.max_turns = 1
+        config.data.max_obs_length = 90
+        config.data.max_start_length = 16
+        config.trainer.n_gpus_per_node = 1
+        config.trainer.save_freq = -1
+        config.algorithm.adv_estimator = "grpo"
+        config.actor_rollout_ref.actor.state_masking = True
+        config.actor_rollout_ref.actor.use_kl_loss = True
+        config.actor_rollout_ref.rollout.n_agent = 2
+
+        prompts = tokenizer(["first", "second"], padding=True, return_tensors="pt").input_ids
+        attention = (prompts != tokenizer.pad_token_id).long()
+        inputs = {
+            "input_ids": prompts,
+            "attention_mask": attention,
+            "position_ids": attention.cumsum(1) - 1,
+            "data_source": np.array(["hotpotqa", "hotpotqa"], dtype=object),
+            "reward_model": np.array([{"ground_truth": {"target": ["right"]}}] * 2, dtype=object),
+        }
+        documents = {
+            "long": [{"id": 7, "contents": "Long\n" + "a" * 120}],
+            "empty": [],
+            "short": [{"id": "7", "contents": "Short\nb"}],
+        }
+        expected_observations = {
+            "long": "Doc 1(Title: Long) " + "a" * 120,
+            "empty": "",
+            "short": "Doc 1(Title: Short) b",
+        }
+        order = torch.tensor([3, 1, 0, 2])
+
+        def fit(track, prompt_limit):
+            config.algorithm.track_search_metadata = track
+            config.data.max_prompt_length = prompt_limit
+            validate_training_config(config)
+            scripted = iter([
+                ["<search>long</search>", "<answer>right</answer>", "<search>empty</search>", "<search>short</search>"],
+                ["<answer>right</answer>", "<answer>wrong</answer>", "<search>undispatched</search>"],
+            ])
+            rollout_inputs = []
+
+            def generate(batch):
+                rollout_inputs.append(batch.batch["input_ids"].clone())
+                responses = tokenizer(next(scripted), padding=True, return_tensors="pt").input_ids
+                return DataProto.from_dict({"responses": responses})
+
+            dispatched = []
+
+            def retrieve(_, queries):
+                dispatched.append(queries)
+                return {"result": [[{"document": doc} for doc in documents[query]] for query in queries]}
+
+            worker = SimpleNamespace(
+                generate_sequences=generate,
+                compute_log_prob=lambda batch: DataProto.from_dict(
+                    {"old_log_probs": torch.zeros_like(batch.batch["responses"], dtype=torch.float32)}
+                ),
+                update_actor=Mock(return_value=DataProto(meta_info={"metrics": {}})),
+            )
+            reward = Mock(wraps=RewardManager(tokenizer, 0))
+            trainer = SimpleNamespace(
+                config=config, tokenizer=tokenizer, logger=Mock(), val_reward_fn=None,
+                actor_rollout_wg=worker, train_dataloader=[inputs], use_critic=False,
+                use_rm=False, use_reference_policy=False, reward_fn=reward, total_training_steps=1,
+                _balance_batch=lambda batch, metrics: batch.reorder(order),
+                _create_loss_mask=lambda batch, metrics: RayPPOTrainer._create_loss_mask(None, batch, metrics),
+            )
+            with patch.object(LLMGenerationManager, "_batch_search", retrieve):
+                RayPPOTrainer.fit(trainer)
+            self.assertEqual(dispatched, [["long", "empty", "short"]])
+            reward.assert_called_once()
+            worker.update_actor.assert_called_once()
+            return reward.call_args.args[0], rollout_inputs[-1]
+
+        self.assertFalse(config.algorithm.track_search_metadata)
+        for prompt_limit in (64, 256):
+            baseline, _ = fit(False, prompt_limit)
+            tracked, next_inputs = fit(True, prompt_limit)
+            self.assertNotIn("search_metadata", baseline.non_tensor_batch)
+            self.assertNotIn("search_step_ids", baseline.batch.keys())
+            for key in baseline.batch.keys():
+                torch.testing.assert_close(tracked.batch[key], baseline.batch[key])
+            self.assertEqual(tracked.non_tensor_batch["uid"].tolist(), [1, 0, 0, 1])
+            for row, (query, next_row) in enumerate((("short", 2), (None, None), ("long", 0), ("empty", 1))):
+                searches = tracked.non_tensor_batch["search_metadata"][row]
+                if query is None:
+                    self.assertEqual(searches, [])
+                    self.assertTrue((tracked.batch["search_step_ids"][row] == -1).all())
+                    continue
+                record, = searches
+                self.assertEqual(record["query"], query)
+                self.assertEqual(record["documents"], [{**doc, "title": None} for doc in documents[query]])
+                observation = f"\n\n<information>{expected_observations[query]}</information>\n\n"
+                expected_ids = tokenizer.encode(observation)[:config.data.max_obs_length][-prompt_limit:]
+                self.assertEqual(record["observation_token_ids"], expected_ids)
+                self.assertEqual(next_inputs[next_row, -len(expected_ids):].tolist(), expected_ids)
+                query_tokens = tracked.batch["responses"][row, tracked.batch["search_step_ids"][row] == 0]
+                self.assertEqual(tokenizer.decode(query_tokens), query)
+
     def check_eval_merge_never_uses_training_rows(self):
         import runpy
 
@@ -161,6 +269,9 @@ class PreGPUTrainingTests(unittest.TestCase):
 
     def test_baseline_and_component_gradient_routing_after_reorder(self):
         self._run_isolated("check_baseline_and_component_gradient_routing_after_reorder")
+
+    def test_search_metadata_reaches_trainer_after_reorder(self):
+        self._run_isolated("check_search_metadata_reaches_trainer_after_reorder")
 
     def test_eval_merge_never_uses_training_rows(self):
         self._run_isolated("check_eval_merge_never_uses_training_rows")

@@ -101,7 +101,7 @@ def make_fast_tokenizer():
     )
 
 
-def run_generation(tokenizer, rounds, doc_ids, *, width=512, num_gpus=1, track=True):
+def run_generation(tokenizer, rounds, doc_ids, *, width=512, num_gpus=1, track=True, track_metadata=False):
     from search_r1.llm_agent.generation import GenerationConfig, LLMGenerationManager
     from verl import DataProto
 
@@ -140,7 +140,7 @@ def run_generation(tokenizer, rounds, doc_ids, *, width=512, num_gpus=1, track=T
     batch = DataProto.from_dict(
         {"input_ids": prompts, "attention_mask": attention, "position_ids": attention.cumsum(1) - 1}
     )
-    output = manager.run_llm_loop(batch, prompts, track_search_actions=track)
+    output = manager.run_llm_loop(batch, prompts, track_search_actions=track, track_search_metadata=track_metadata)
     return output, dispatched
 
 
@@ -210,6 +210,7 @@ def check_clipped_action():
     width = len(tokenizer.encode(first + observation + second, add_special_tokens=False)) - 1
     output, dispatched = run_generation(
         tokenizer, [[first], [second], ["<answer>done</answer>"]], {"a": [], "bc": []}, width=width,
+        track_metadata=True,
     )
     assert dispatched == [["a"], ["bc"]]
     response = output.batch["responses"][0]
@@ -217,6 +218,9 @@ def check_clipped_action():
     assert tokenizer.decode(response).endswith("<search>bc</search")
     assert set(steps[steps >= 0].tolist()) == {0}
     assert tokenizer.decode(response[steps == 0]) == "a"
+    searches = output.non_tensor_batch["search_metadata"][0]
+    assert [search["query"] for search in searches] == ["a", "bc"]
+    assert [search["documents"] for search in searches] == [[], []]
 
 
 if __name__ == "__main__":

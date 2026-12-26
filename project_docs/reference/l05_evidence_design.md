@@ -1,44 +1,6 @@
 # L05 Evidence-aware Advantage 设计
 
-L05.1 和 L05.2 交付独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 交付 Query Token 掩码和搜索轮次映射，并提供默认关闭的生成入口。下文前两节存档旧 E1/E2 候选、权重初值及原实验排序。当前路线先进行 D01/D02 真实诊断，再由用户确认评价器、公式和对照组。旧默认训练路线已标记 Deprecated。[研究说明](../PROJECT.md)、[项目计划](../PROJECT_PLAN.md)
-
-## 候选算法与适用范围（历史方案）
-
-在原始 rollout 上按 `(data_source, uid)` 建组。两个候选的辅助项都仅应用于满足以下条件的问题组。
-
-1. 所有轨迹最终答案均答错，以答案正确性（EM）判定。
-2. 问题的证据标注有效，所有轨迹使用同一份有效的标准文档集合。
-3. 最终轨迹级 Evidence Reward 的组内样本方差严格大于阈值，默认 `1e-8`。
-4. 组内轨迹数等于预期 Group Size，且至少有两条轨迹。
-
-先识别候选组，再与 L04 的 SNR 选择结果联合处理。可恢复组保留方式、各组配额及空批处理在 L05.5 验收。L05.3 负责将真实检索轮与可参与更新的 Query Token 对齐。相关训练边界见 [架构审计](architecture.md) 和 [L04 筛选接口](l04_snr_filtering.md)。
-
-| 候选 | 搜索信用分配 |
-| --- | --- |
-| E1 | SNR + 轨迹级 Evidence Advantage。令轨迹最终证据奖励为 `e_i`，同组均值和样本标准差为 `μ_q`、`σ_q`。采用 `A_i^E = (e_i − μ_q) / (σ_q + ε)`，同一轨迹的有效搜索 Token 共享 `A_i^E`。 |
-| E2 | SNR + 逐轮增量证据权重。每次 Query 使用其非负增量 `w_i,t = r_i,t ≥ 0`。先对该 Query 中有效 Token 的加权策略损失求平均，再在批次的有效搜索动作上求平均。具有有效 Token 的零增量动作仍计入动作均值的分母。 |
-
-对 E2，令 `J(i,t)` 为某动作对应的有效 Query Token 集合，`A` 为合格组中执行了真实检索且 `J(i,t)` 非空的搜索动作集合，`ℓ(i,t,j,w)` 为 Token 的辅助策略损失。
-
-```text
-L_search = (1 / |A|) × Σ_(i,t)∈A [ (1 / |J(i,t)|) × Σ_j∈J(i,t) ℓ(i,t,j,w_i,t) ]
-L_total  = L_GRPO + λ × L_search
-```
-
-初值 `λ = 0.1`。策略损失细节与 E1 的聚合口径在 L05.4 固定。空动作集合的辅助项为零。L05.4 验证搜索 Mask 外的辅助直接梯度为零，L05.5 验证 `λ=0` 时的 SNR 基线等价，包括实际选组。
-
-## 待验证的研究假设与实验对照（历史方案）
-
-- **待验证**。全错组中存在足够多的有效、可恢复样本，最终证据召回差异能提供有用的搜索学习信号。
-- **待验证**。等训练预算下，E1 能改善证据检索或答案正确性，E2 的逐轮信用分配能进一步改善证据利用。
-- **待验证**。检索完整证据与答对存在可量化的关系。使用 EM given Full Evidence 和检索干预分析，避免由召回率单独推断因果效果。
-
-原计划采用 **A → B → E1 → E2**，其中 A 为 Vanilla GRPO，B 为 SNR Filtering，并在启动 E1 前分析零方差组、可恢复组及映射覆盖。原计划还列出 C（Non-zero Filtering）、D（Random Filtering）、F（Shuffled Evidence Advantage）、检索干预、跨数据集验证、不同 Group Size、重复随机种子与跨模型验证。
-
-- **等训练预算对照**。匹配优化器步数及实际主策略更新 Token 数，报告匹配误差，并同时披露采样、实际保留量、辅助 Token 和 GPU 耗时。
-- **均匀信用分配对照**。在 E2 使用的相同组、轨迹、有效动作和 Query Token 上，将每条轨迹在这些动作中的增量权重总和均匀分给该轨迹的有效动作。使用相同的归约和 `λ`，检验信用分配位置的影响。
-
-后续改进均为待验证方案。持续出现低收益额外搜索时评估搜索次数惩罚，重复检索占零收益搜索较多时评估重复检索惩罚，跨轮信用归因显示明显的时序问题时评估折扣累计奖励。当前候选使用无惩罚的召回增量。
+L05.1 和 L05.2 提供独立的 CPU 证据奖励、可恢复组识别与轨迹级 Evidence Advantage。L05.3 提供 Query Token 掩码和轮次映射。当前研究路线与信用设计待确认项见 [研究报告](../../docs/research/RESEARCH_REPORT.md#4-methodology)，生产入口及后续本地元数据改动见 [工程状态](PROGRESS.md#当前状态)。旧 E1/E2 公式、固定权重和对照方案见 [决策归档](../../docs/archive/DECISIONS.md)。
 
 ## L05.1 奖励定义与实现
 
@@ -86,7 +48,7 @@ print(rewards.cumulative_recall.tolist(), rewards.step_rewards.tolist())
 print(rewards.final_rewards.tolist())
 ```
 
-三轮累计 Recall 为 `[0.5, 0.5, 1.0]`，第二轮重复 `a`。逐轮奖励为 `[0.5, 0.0, 0.5]`，最终奖励为 `1.0`。三轮实际执行且标注有效。测试复用 L03 的 CPU `B=4, G=4` 数据，设置 `T=3`。用例与实测记录见 [单元测试](../../tests/stable_search/test_evidence_reward.py) 和 [实验日志](../EXPERIMENTS.md)。
+三轮累计 Recall 为 `[0.5, 0.5, 1.0]`，第二轮重复 `a`。逐轮奖励为 `[0.5, 0.0, 0.5]`，最终奖励为 `1.0`。三轮实际执行且标注有效。测试复用 L03 的 CPU `B=4, G=4` 数据，设置 `T=3`。用例与实测记录见 [单元测试](../../tests/stable_search/test_evidence_reward.py) 和 [工程验收记录](PROGRESS.md#历史工程验收)。
 
 ### 算法局限
 
@@ -136,7 +98,7 @@ compute_evidence_advantage(
 
 输入分数中的 NaN、Inf、越界值及非二值 EM 会报错。该接口依赖调用方传入同一批、同一顺序的证据奖励与标注。组大小检查无法识别同源 UID 碰撞、重复轨迹或等长字段错位。文档召回差异衡量检索结果，模型对证据的使用及训练效果仍待验证。
 
-手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../../tests/stable_search/test_credit_assignment.py) 和 [工程验收索引](../EXPERIMENTS.md#工程验收状态)。
+手算示例取完整全错组，最终证据奖励为 `[0, 0.5, 0.5, 1]`，均值为 `0.5`、样本方差为 `1/6`。默认设置下该组可恢复，优势为 `[-a, 0, 0, a]`，其中 `a=0.5/(sqrt(1/6)+1e-6)≈1.224742`，组内均值为零。见 [CPU 单测](../../tests/stable_search/test_credit_assignment.py) 和 [工程验收索引](PROGRESS.md#历史工程验收)。
 
 ## L05.3 Search Action Mask 与轮次映射
 
@@ -175,4 +137,4 @@ token_rewards = map_step_rewards_to_query_tokens(steps, evidence_rewards)
 
 ## 评价指标
 
-现行指标、分母、缺失条件及实验设计见 [实验台账](../EXPERIMENTS.md#指标定义)。旧设计和指标表可用 `git show 78d963a:docs/l05_evidence_design.md` 查阅。
+现行指标、分母、缺失条件及实验设计见 [实验台账](../../docs/research/EXPERIMENTS.md#指标定义)。旧设计和指标表可用 `git show 78d963a:docs/l05_evidence_design.md` 查阅。
